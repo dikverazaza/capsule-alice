@@ -5431,6 +5431,7 @@ async fn handle_alice_ipc_command(cmd: &str, uniproxy: &UniproxySession) -> Stri
                 NIGHT_LIGHT_ACTIVE.store(a, Ordering::SeqCst);
             }
             set_ring(&ring_cmd);
+            tokio::time::sleep(Duration::from_millis(12)).await;
             return "ok".into();
         } else if let Some(w) = sub.strip_prefix("whisper:") {
             let on = w == "1";

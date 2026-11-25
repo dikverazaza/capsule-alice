@@ -1,7 +1,7 @@
 {
-  "tag": "v20261125.30",
-  "version": "20261125.30",
-  "name": "Capsule Alice OTA 20261125.30",
+  "tag": "v20261125.31",
+  "version": "20261125.31",
+  "name": "Capsule Alice OTA 20261125.31",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
   "body": "OTA release 20261125.30\n\n- Non-blocking concurrent SPP server + AVRCP BT media controls + Wi-Fi IP poll\n- 9-mode Nightlight Studio (fireplace, aurora, ocean, comet, sparkle, sunrise, timer, speed, RGB)\n- Automatic whisper detection with per-turn whisper TTS reply + fixed empty-ASR VAD\n- GitFlic primary OTA repository migrated to sawapap/capsule-alice",
   "files": [

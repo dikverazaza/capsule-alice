@@ -318,6 +318,9 @@ restart_services() {
         log "Quiet hours: service restart deferred. No audio, no unmute."
         return 0
     fi
+    if [ -x /etc/init.d/S60bluetooth ]; then
+        /etc/init.d/S60bluetooth restart >>/tmp/capsula-bt.log 2>&1 || true
+    fi
     if [ -x /usr/bin/capsula-alice-launcher.sh ]; then
         nohup /usr/bin/capsula-alice-launcher.sh >>/tmp/capsula-alice-launcher.log 2>&1 &
         log "Alice services restarted silently."
