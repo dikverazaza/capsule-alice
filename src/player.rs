@@ -1064,13 +1064,25 @@ async fn check_decoder(path: &str) -> Result<()> {
 }
 
 pub fn discover_pulse_server() -> Result<String> {
-    let listing = fs::read_to_string("/proc/net/unix").context("не удалось прочитать /proc/net/unix")?;
-    for line in listing.lines() {
-        let Some(path) = line.split_whitespace().last() else { continue; };
-        if !path.starts_with("/tmp/pulse-") || !path.ends_with("/native") { continue; }
-        let metadata = fs::symlink_metadata(path).with_context(|| format!("не удалось проверить PulseAudio socket {path}"))?;
-        if metadata.file_type().is_socket() {
-            return Ok(format!("unix:{path}"));
+    if let Ok(listing) = fs::read_to_string("/proc/net/unix") {
+        for line in listing.lines() {
+            let Some(path) = line.split_whitespace().last() else {
+                continue;
+            };
+            if path.starts_with("/tmp/pulse-") && path.ends_with("/native") {
+                if let Ok(metadata) = fs::symlink_metadata(path) {
+                    if metadata.file_type().is_socket() {
+                        return Ok(format!("unix:{path}"));
+                    }
+                }
+            }
+        }
+    }
+    for path in ["/run/pulse/native", "/var/run/pulse/native"] {
+        if let Ok(metadata) = fs::symlink_metadata(path) {
+            if metadata.file_type().is_socket() {
+                return Ok(format!("unix:{path}"));
+            }
         }
     }
     bail!("штатный PulseAudio socket не найден")

@@ -31,7 +31,6 @@ const BT_DATA_DIR: &str = "/data/capsula-bt";
 const BT_ENABLED_FILE: &str = "/data/capsula-bt/enabled";
 const BT_DISC_FILE: &str = "/data/capsula-bt/discoverable";
 const BT_NAME_FILE: &str = "/etc/bluetooth/bt_name";
-const DEFAULT_BT_NAME: &str = "Alice Capsule Mini";
 const BT_CONTROL_SOCK: &str = "/run/capsula-bt/control.sock";
 const ALICE_CONTROL_SOCK: &str = "/run/capsula-alice/control.sock";
 const YANDEX_FIFO: &str = "/run/capsula-yandex/control";
@@ -46,6 +45,27 @@ const CREDENTIAL_PATHS: [&str; 3] = [
     "/root/.capsula-mini/yandex_credentials.json",
 ];
 
+fn is_base_capsule() -> bool {
+    if let Ok(model) = fs::read_to_string("/etc/capsula-model") {
+        let m = model.trim().to_ascii_lowercase();
+        if m == "base" {
+            return true;
+        }
+        if m == "mini" {
+            return false;
+        }
+    }
+    Path::new("/dev/led_multi_ctrl").exists()
+}
+
+fn default_bt_name() -> &'static str {
+    if is_base_capsule() {
+        "Alice Capsule"
+    } else {
+        "Alice Capsule Mini"
+    }
+}
+
 #[derive(Clone, Debug)]
 struct BtConfig {
     enabled: bool,
@@ -58,7 +78,7 @@ impl Default for BtConfig {
         Self {
             enabled: true,
             discoverable: true,
-            alias: DEFAULT_BT_NAME.to_string(),
+            alias: default_bt_name().to_string(),
         }
     }
 }
@@ -97,7 +117,7 @@ fn load_bt_config() -> BtConfig {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_BT_NAME.to_string());
+        .unwrap_or_else(|| default_bt_name().to_string());
     BtConfig {
         enabled,
         discoverable,
@@ -159,6 +179,11 @@ fn find_pulse_socket() -> Option<String> {
                     return Some(candidate.to_string_lossy().to_string());
                 }
             }
+        }
+    }
+    for sys_sock in ["/run/pulse/native", "/var/run/pulse/native"] {
+        if Path::new(sys_sock).exists() {
+            return Some(sys_sock.to_string());
         }
     }
     None
@@ -293,7 +318,7 @@ async fn list_bluez_devices(conn: &Connection) -> (bool, bool, bool, String, Str
     let mut powered = false;
     let mut discoverable = false;
     let mut pairable = false;
-    let mut alias = DEFAULT_BT_NAME.to_string();
+    let mut alias = default_bt_name().to_string();
     let mut mac = String::new();
     let mut devs = Vec::new();
 

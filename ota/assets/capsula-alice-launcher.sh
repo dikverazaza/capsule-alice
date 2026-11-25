@@ -27,11 +27,18 @@ if [ -f /etc/alice-identity ]; then
     echo alice > /etc/hostname 2>/dev/null
 fi
 
+# Stop legacy Python Yandex player if present on Base Capsule
+if [ -x /data/capsula-yandex/service.sh ]; then
+    touch /data/capsula-yandex/STOP 2>/dev/null
+    /data/capsula-yandex/service.sh stop >/dev/null 2>&1 || true
+fi
+killall -9 capsula_yandex_player.py 2>/dev/null
+
 # Stop previous daemons cleanly first so capsula-yandex drops child pactl subscribe, then -9
 # (Notice: keep capsula-bt alive if already running so active Bluetooth onboarding stays connected.)
 killall -TERM capsula-yandex capsula-alice wakewordd ring_daemon 2>/dev/null
 sleep 1
-killall -9 voice-agent btctl capsula-alice wakewordd parec capsula-audio paplay ring_daemon capsula-yandex 2>/dev/null
+killall -9 voice-agent voice-agent.sh btctl capsula-alice wakewordd parec capsula-audio paplay ring_daemon capsula-yandex 2>/dev/null
 sleep 1
 
 # Clean old triggers and FIFOs
@@ -40,10 +47,15 @@ mkfifo /tmp/ring.fifo 2>/dev/null
 mkfifo /run/capsula-yandex/control 2>/dev/null
 chmod 666 /tmp/ring.fifo /run/capsula-yandex/control 2>/dev/null
 
-# Wait up to 30 seconds for PulseAudio
+# Wait up to 30 seconds for PulseAudio (session /tmp/pulse-* on Mini, system /run/pulse/native on Base)
 PULSE_SOCK=""
 for i in $(seq 1 30); do
     PULSE_SOCK=$(find /tmp -name "native" -path "*/pulse-*/*" 2>/dev/null | head -n 1)
+    if [ -z "$PULSE_SOCK" ] && [ -S /run/pulse/native ]; then
+        PULSE_SOCK=/run/pulse/native
+    elif [ -z "$PULSE_SOCK" ] && [ -S /var/run/pulse/native ]; then
+        PULSE_SOCK=/var/run/pulse/native
+    fi
     if [ -n "$PULSE_SOCK" ]; then
         break
     fi
@@ -77,15 +89,19 @@ killall -9 ring_daemon 2>/dev/null
 nohup /usr/bin/ring_daemon >/tmp/ring_daemon.log 2>&1 </dev/null &
 sleep 1
 
-# Start Onboarding Web Portal on ports 80 & 8080
-killall -9 capsule_onboarding 2>/dev/null
-nohup /usr/bin/capsule_onboarding >/tmp/capsule_onboarding.log 2>&1 </dev/null &
-sleep 1
+# Start Onboarding Web Portal on ports 80 & 8080 (when present)
+if [ -x /usr/bin/capsule_onboarding ]; then
+    killall -9 capsule_onboarding 2>/dev/null
+    nohup /usr/bin/capsule_onboarding >/tmp/capsule_onboarding.log 2>&1 </dev/null &
+    sleep 1
+fi
 
-# Start Wi-Fi Setup Helper (watchdog and hotspot roaming)
-killall -9 wifi_setup_helper.sh 2>/dev/null
-nohup /usr/bin/wifi_setup_helper.sh >/tmp/wifi_setup.log 2>&1 </dev/null &
-sleep 1
+# Start Wi-Fi Setup Helper (watchdog and hotspot roaming, when present)
+if [ -x /usr/bin/wifi_setup_helper.sh ]; then
+    killall -9 wifi_setup_helper.sh 2>/dev/null
+    nohup /usr/bin/wifi_setup_helper.sh >/tmp/wifi_setup.log 2>&1 </dev/null &
+    sleep 1
+fi
 
 # Start Yandex Music player daemon
 killall -TERM capsula-yandex 2>/dev/null

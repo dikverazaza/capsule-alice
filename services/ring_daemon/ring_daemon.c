@@ -26,6 +26,24 @@ struct frame_req {
     uint8_t *data;
 };
 
+#ifdef BASE_CAPSULE
+struct led_ctrl_data {
+    uint32_t trigger;
+    uint32_t delayed_trigger_ms;
+    uint32_t brightness;
+    uint32_t delay_on;
+    uint32_t delay_off;
+} __attribute__((packed));
+
+#define LEDS_MULTI_CTRL_IOCTL_MULTI_SET \
+    _IOW('z', 0x01, struct led_ctrl_data *)
+#define LEDS_MULTI_CTRL_IOCTL_GET_LED_NUMBER \
+    _IOR('z', 0x02, int)
+
+static int g_base_nleds = 39;
+static struct led_ctrl_data g_base_buf[256];
+#endif
+
 static int g_ring_fd = -1;
 static volatile sig_atomic_t g_running = 1;
 
@@ -50,20 +68,48 @@ static void log_ring_watchdog(const char *line) {
     log_ring_to("/tmp/ring_watchdog.log", line);
 }
 
-void set_ring(uint8_t *buf) {
+static void set_ring_frame(uint8_t *buf, uint8_t top_r, uint8_t top_g, uint8_t top_b) {
     if (g_ring_fd < 0) return;
+#ifdef BASE_CAPSULE
+    int n = (g_base_nleds > 0 && g_base_nleds <= 256) ? g_base_nleds : 39;
+    memset(g_base_buf, 0, (size_t)n * sizeof(struct led_ctrl_data));
+    for (int i = 0; i < n; i++) {
+        g_base_buf[i].trigger = 1; // TRIG_DEF_ON
+    }
+    if (n >= 3) {
+        g_base_buf[0].brightness = top_r;
+        g_base_buf[1].brightness = top_g;
+        g_base_buf[2].brightness = top_b;
+    }
+    for (int p = 0; p < NUM_LEDS; p++) {
+        int base = 3 + 3 * p;
+        if (base + 2 >= n) break;
+        g_base_buf[base + 0].brightness = buf[p * 3 + 0]; // G
+        g_base_buf[base + 1].brightness = buf[p * 3 + 1]; // R
+        g_base_buf[base + 2].brightness = buf[p * 3 + 2]; // B
+    }
+    if (ioctl(g_ring_fd, (unsigned long)LEDS_MULTI_CTRL_IOCTL_MULTI_SET, g_base_buf) != 0) {
+        ioctl(g_ring_fd, (unsigned long)_IOW('z', 0x01, struct led_ctrl_data), g_base_buf);
+    }
+#else
+    (void)top_r; (void)top_g; (void)top_b;
     struct frame_req req = {
         .start = 0,
         .count = RING_CHANNELS,
         .data = buf
     };
     ioctl(g_ring_fd, RING_WRITE, &req);
+#endif
+}
+
+void set_ring(uint8_t *buf) {
+    set_ring_frame(buf, 0, 0, 0);
 }
 
 void clear_ring(void) {
     uint8_t buf[RING_CHANNELS];
     memset(buf, 0, sizeof(buf));
-    set_ring(buf);
+    set_ring_frame(buf, 0, 0, 0);
 }
 
 void sig_handler(int sig) {
@@ -81,24 +127,28 @@ enum RingState {
     RING_MUTE,
     RING_NIGHT,
     RING_VOLUME,
+    RING_WEATHER,
     RING_ALERT
 };
 
 static int ring_state_timeout_sec(enum RingState s) {
     switch (s) {
-        case RING_WAKE:   return 3;    // мигновенный отклик на wake word
-        case RING_LISTEN: return 25;   // 5 с ожидания начала + до 15 с речи + запас
-        case RING_THINK:  return 25;   // Vins до 9 с + TTS до 15 с
-        case RING_SPEAK:  return 30;   // длинная реплика, но не вечно
-        case RING_MUSIC:  return 120;  // музыка может играть долго, но сработает предохранитель
-        case RING_ALERT:  return 70;   // будильник гасится через 60 с
-        case RING_VOLUME: return 4;    // собственный g_volume_until = 2 с
-        default:          return 0;    // OFF/NIGHT/MUTE — штатные постоянные состояния
+        case RING_WAKE:    return 3;    // мигновенный отклик на wake word
+        case RING_LISTEN:  return 25;   // 5 с ожидания начала + до 15 с речи + запас
+        case RING_THINK:   return 25;   // Vins до 9 с + TTS до 15 с
+        case RING_SPEAK:   return 30;   // длинная реплика, но не вечно
+        case RING_MUSIC:   return 120;  // музыка может играть долго, но сработает предохранитель
+        case RING_ALERT:   return 70;   // будильник гасится через 60 с
+        case RING_VOLUME:  return 4;    // собственный g_volume_until = 2 с
+        case RING_WEATHER: return 10;   // собственный g_weather_until = 8 с
+        default:           return 0;    // OFF/NIGHT/MUTE — штатные постоянные состояния
     }
 }
 
 static int g_volume_level = 35;
 static time_t g_volume_until = 0;
+static int g_weather_temp = 0;
+static time_t g_weather_until = 0;
 
 enum NightMode {
     NIGHT_STATIC = 0,
@@ -253,6 +303,118 @@ static float circular_led_dist(int idx, float head_pos) {
     return (wrap < d) ? wrap : d;
 }
 
+#ifdef BASE_CAPSULE
+// Brightness schedule from ryysel/capsula-led: 100% day, 70% evening, 30% night
+static int clock_schedule_pct(int hour) {
+    if (hour >= 8 && hour < 20) return 100;
+    if (hour >= 20 && hour < 23) return 70;
+    return 30;
+}
+
+// Render capsula-led clock onto Base Capsule ring (ONLY called in silent RING_OFF state)
+static void render_base_clock_frame(void) {
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    int hour = tm.tm_hour % 12;
+    int minutes = tm.tm_min;
+    int fill_full = minutes / 5;
+    int fill_frac = minutes % 5;
+    // Physical ring: pixel 0 is 9 o'clock, index grows clockwise -> 12 o'clock is pixel 3
+    int hour_ring = (hour + 3) % NUM_LEDS;
+    int pct = clock_schedule_pct(tm.tm_hour);
+
+    uint8_t clock_buf[RING_CHANNELS];
+    memset(clock_buf, 0, sizeof(clock_buf));
+    const int max_level = 140;
+    for (int pos = 0; pos < NUM_LEDS; pos++) {
+        int ring = (pos + 3) % NUM_LEDS;
+        int level = 0;
+        if (pos < fill_full) {
+            level = max_level;
+        } else if (pos == fill_full) {
+            level = (fill_frac * max_level) / 5;
+        }
+        if (level > 0) {
+            double t = pos / 11.0;
+            int r = 0;
+            int g = (int)(200.0 - 140.0 * t);
+            int b = (int)(170.0 + 50.0 * t);
+            r = r * level / max_level * pct / 100;
+            g = g * level / max_level * pct / 100;
+            b = b * level / max_level * pct / 100;
+            clock_buf[ring * 3 + 0] = (uint8_t)clamp_u8(g);
+            clock_buf[ring * 3 + 1] = (uint8_t)clamp_u8(r);
+            clock_buf[ring * 3 + 2] = (uint8_t)clamp_u8(b);
+        }
+    }
+    // Hour marker: warm amber on top of minute fill
+    clock_buf[hour_ring * 3 + 0] = (uint8_t)clamp_u8(110 * pct / 100);
+    clock_buf[hour_ring * 3 + 1] = (uint8_t)clamp_u8(255 * pct / 100);
+    clock_buf[hour_ring * 3 + 2] = 0;
+
+    // Top LED: AM cool blue, PM warm amber
+    uint8_t top_r = (tm.tm_hour < 12) ? 0 : (uint8_t)clamp_u8(90 * pct / 100);
+    uint8_t top_g = (tm.tm_hour < 12) ? 0 : (uint8_t)clamp_u8(35 * pct / 100);
+    uint8_t top_b = (tm.tm_hour < 12) ? (uint8_t)clamp_u8(60 * pct / 100) : 0;
+    set_ring_frame(clock_buf, top_r, top_g, top_b);
+}
+
+// Render temperature gauge on Base ring (frozen left CCW in blue/cyan, warm right CW in gold/coral)
+static void render_base_weather_ring(uint8_t *ring_buf, int step) {
+    memset(ring_buf, 0, RING_CHANNELS);
+    int temp = g_weather_temp;
+    float pulse = 0.72f + 0.28f * (0.5f * (1.0f + sinf((float)step * 0.25f)));
+    int abs_t = (temp < 0) ? -temp : temp;
+    float exact_leds = clampf((float)abs_t / 3.0f, 1.0f, 12.0f);
+    int full = (int)exact_leds;
+    float frac = exact_leds - (float)full;
+
+    float rr, rg, rb;
+    if (temp <= -12) {
+        rr = 20.0f; rg = 90.0f; rb = 255.0f;   // deep frost blue
+    } else if (temp < 0) {
+        rr = 40.0f; rg = 195.0f; rb = 255.0f;  // icy cyan
+    } else if (temp <= 8) {
+        rr = 120.0f; rg = 235.0f; rb = 215.0f; // cool crisp mint
+    } else if (temp <= 20) {
+        rr = 255.0f; rg = 195.0f; rb = 45.0f;  // mild warm gold
+    } else {
+        rr = 255.0f; rg = 85.0f; rb = 25.0f;   // hot coral/orange
+    }
+
+    if (temp == 0) {
+        // 0°C: bright icy-white beacon at 12 o'clock + soft cyan halo
+        int top_idx = 3;
+        write_rgb_led(ring_buf, top_idx, 200.0f, 245.0f, 255.0f, pulse);
+        write_rgb_led(ring_buf, (top_idx + 11) % NUM_LEDS, 60.0f, 180.0f, 255.0f, 0.35f * pulse);
+        write_rgb_led(ring_buf, (top_idx + 1) % NUM_LEDS, 60.0f, 180.0f, 255.0f, 0.35f * pulse);
+    } else if (temp < 0) {
+        for (int pos = 0; pos < NUM_LEDS; pos++) {
+            int ring = (3 - pos + NUM_LEDS) % NUM_LEDS; // CCW from 12 o'clock
+            float level = (pos < full) ? 1.0f : (pos == full ? frac : 0.0f);
+            if (level > 0.02f) {
+                write_rgb_led(ring_buf, ring, rr, rg, rb, level * pulse);
+            }
+        }
+    } else {
+        for (int pos = 0; pos < NUM_LEDS; pos++) {
+            int ring = (pos + 3) % NUM_LEDS; // CW from 12 o'clock
+            float level = (pos < full) ? 1.0f : (pos == full ? frac : 0.0f);
+            if (level > 0.02f) {
+                write_rgb_led(ring_buf, ring, rr, rg, rb, level * pulse);
+            }
+        }
+    }
+    set_ring_frame(
+        ring_buf,
+        (uint8_t)clamp_u8((int)(rr * 0.55f * pulse)),
+        (uint8_t)clamp_u8((int)(rg * 0.55f * pulse)),
+        (uint8_t)clamp_u8((int)(rb * 0.55f * pulse))
+    );
+}
+#endif
+
 // Top ring nightlight renderer
 void render_night_ring(uint8_t *ring_buf, float elapsed_sec) {
     float t = elapsed_sec * clampf(g_night_speed, 0.3f, 2.5f);
@@ -399,10 +561,23 @@ int main(int argc, char **argv) {
         }
     }
 
+#ifdef BASE_CAPSULE
+    g_ring_fd = open("/dev/led_multi_ctrl", O_RDWR);
+    if (g_ring_fd < 0) {
+        perror("open /dev/led_multi_ctrl");
+    } else {
+        int nleds = 0;
+        if (ioctl(g_ring_fd, (unsigned long)LEDS_MULTI_CTRL_IOCTL_GET_LED_NUMBER, &nleds) == 0
+            && nleds > 0 && nleds <= 256) {
+            g_base_nleds = nleds;
+        }
+    }
+#else
     g_ring_fd = open("/dev/topleds", O_RDWR);
     if (g_ring_fd < 0) {
         perror("open /dev/topleds");
     }
+#endif
 
     unlink(FIFO_PATH);
     mkfifo(FIFO_PATH, 0666);
@@ -414,7 +589,9 @@ int main(int argc, char **argv) {
     enum RingState current_ring_state = RING_OFF;
     time_t state_since = time(NULL);
     time_t last_state_publish = 0;
+#ifndef BASE_CAPSULE
     clear_ring();
+#endif
     publish_night_state();
 
     uint8_t ring_buf[RING_CHANNELS];
@@ -457,9 +634,11 @@ int main(int argc, char **argv) {
                         g_music_active = 0;
                         current_ring_state = ring_fallback_state();
                         step = 0;
+#ifndef BASE_CAPSULE
                         if (current_ring_state == RING_OFF) {
                             clear_ring();
                         }
+#endif
                     } else if (strncmp(line, "wake", 4) == 0) {
                         if (current_ring_state != RING_WAKE) {
                             current_ring_state = RING_WAKE;
@@ -497,7 +676,9 @@ int main(int argc, char **argv) {
                         g_mic_muted = 0;
                         current_ring_state = ring_fallback_state();
                         step = 0;
+#ifndef BASE_CAPSULE
                         if (current_ring_state == RING_OFF) clear_ring();
+#endif
                     } else if (strncmp(line, "alert", 5) == 0) {
                         if (current_ring_state != RING_ALERT) {
                             current_ring_state = RING_ALERT;
@@ -515,9 +696,12 @@ int main(int argc, char **argv) {
                         g_night_active = 0;
                         g_night_timer_until = 0;
                         current_ring_state = ring_fallback_state();
+                        step = 0;
+#ifndef BASE_CAPSULE
                         if (current_ring_state == RING_OFF) {
                             clear_ring();
                         }
+#endif
                         publish_night_state();
                     } else if (strncmp(line, "night_tint", 10) == 0) {
                         int r, g, b;
@@ -584,7 +768,7 @@ int main(int argc, char **argv) {
                             publish_night_state();
                         }
                     }
-                    // --- VOLUME / PAUSE COMMANDS ---
+                    // --- VOLUME / WEATHER / PAUSE COMMANDS ---
                     else if (strncmp(line, "volume", 6) == 0) {
                         int v = 35;
                         if (sscanf(line + 6, "%d", &v) == 1) {
@@ -592,6 +776,17 @@ int main(int argc, char **argv) {
                         }
                         current_ring_state = RING_VOLUME;
                         g_volume_until = time(NULL) + 2;
+                        step = 0;
+                    } else if (strncmp(line, "weather", 7) == 0) {
+                        int temp = 0;
+                        if (sscanf(line + 7, "%d", &temp) == 1) {
+                            if (temp < -50) temp = -50;
+                            if (temp > 50) temp = 50;
+                            g_weather_temp = temp;
+                            current_ring_state = RING_WEATHER;
+                            g_weather_until = time(NULL) + 8;
+                            step = 0;
+                        }
                     } else if (strncmp(line, "pause", 5) == 0) {
                         g_pause_until = time(NULL) + 2;
                     }
@@ -657,10 +852,22 @@ int main(int argc, char **argv) {
         // 2. Render top LED ring
         switch (current_ring_state) {
             case RING_OFF:
+#ifdef BASE_CAPSULE
+                {
+                    static time_t last_clock_render = 0;
+                    time_t now = time(NULL);
+                    if (step == 0 || (now - last_clock_render >= 5)) {
+                        render_base_clock_frame();
+                        last_clock_render = now;
+                        step = 1;
+                    }
+                }
+#else
                 if (step == 0) {
                     clear_ring();
                     step = 1;
                 }
+#endif
                 break;
 
             case RING_ALERT: {
@@ -672,7 +879,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = (uint8_t)(255.0f * b); // R
                     ring_buf[i * 3 + 2] = 0;                     // B
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, (uint8_t)(255.0f * b), (uint8_t)(90.0f * b), 0);
                 step++;
                 break;
             }
@@ -682,11 +889,27 @@ int main(int argc, char **argv) {
                     current_ring_state = ring_fallback_state();
                     step = 0;
                     state_since = time(NULL);
+#ifndef BASE_CAPSULE
                     if (current_ring_state == RING_OFF) {
                         clear_ring();
                     }
+#endif
                     break;
                 }
+#ifdef BASE_CAPSULE
+                memset(ring_buf, 0, RING_CHANNELS);
+                float exact = ((float)g_volume_level * (float)NUM_LEDS) / 100.0f;
+                int full = (int)exact;
+                float frac = exact - (float)full;
+                for (int pos = 0; pos < NUM_LEDS; pos++) {
+                    int ring = (pos + 3) % NUM_LEDS; // clockwise from 12 o'clock
+                    float lvl = (pos < full) ? 1.0f : (pos == full ? frac : 0.0f);
+                    if (lvl > 0.02f) {
+                        write_rgb_led(ring_buf, ring, 60.0f, 120.0f, 255.0f, lvl);
+                    }
+                }
+                set_ring_frame(ring_buf, 0, 150, 255);
+#else
                 int count = (NUM_LEDS * g_volume_level + 50) / 100;
                 if (count > NUM_LEDS) count = NUM_LEDS;
                 for (int i = 0; i < NUM_LEDS; i++) {
@@ -701,12 +924,38 @@ int main(int argc, char **argv) {
                     }
                 }
                 set_ring(ring_buf);
+#endif
+                break;
+            }
+
+            case RING_WEATHER: {
+                if (time(NULL) >= g_weather_until) {
+                    current_ring_state = ring_fallback_state();
+                    step = 0;
+                    state_since = time(NULL);
+#ifndef BASE_CAPSULE
+                    if (current_ring_state == RING_OFF) {
+                        clear_ring();
+                    }
+#endif
+                    break;
+                }
+#ifdef BASE_CAPSULE
+                render_base_weather_ring(ring_buf, step);
+#else
+                current_ring_state = ring_fallback_state();
+                step = 0;
+                if (current_ring_state == RING_OFF) {
+                    clear_ring();
+                }
+#endif
+                step++;
                 break;
             }
 
             case RING_NIGHT:
                 render_night_ring(ring_buf, elapsed_sec);
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 0, 0, 0);
                 break;
 
             case RING_MUTE:
@@ -715,7 +964,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = 255; // R
                     ring_buf[i * 3 + 2] = 0;   // B
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 220, 0, 0);
                 break;
 
             case RING_WAKE:
@@ -725,7 +974,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = 0;
                     ring_buf[i * 3 + 2] = 255;
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 0, 225, 255);
                 step++;
                 break;
 
@@ -743,7 +992,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = r_val; // R
                     ring_buf[i * 3 + 2] = b_val; // B
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, r_val, g_val, b_val);
                 step++;
                 break;
             }
@@ -765,7 +1014,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = (uint8_t)(155 * b); // R
                     ring_buf[i * 3 + 2] = (uint8_t)(255 * b); // B
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 140, 20, 240);
                 step++;
                 break;
             }
@@ -791,7 +1040,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = r_val; // R
                     ring_buf[i * 3 + 2] = b_val; // B
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 220, 140, 240);
                 step++;
                 break;
             }
@@ -807,7 +1056,7 @@ int main(int argc, char **argv) {
                     ring_buf[i * 3 + 1] = (uint8_t)(65 * b);
                     ring_buf[i * 3 + 2] = (uint8_t)(160 * b);
                 }
-                set_ring(ring_buf);
+                set_ring_frame(ring_buf, 30, 10, 95);
                 step++;
                 break;
             }
