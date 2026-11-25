@@ -901,9 +901,19 @@ fn volume_to_base_db(vol: u32) -> Option<f32> {
     if v == 0 {
         None
     } else if v <= 10 {
-        Some(-38.0 + (v as f32) * 0.8)
+        // 1%..10% -> -38.0..-27.0 dB
+        Some(-39.22 + (v as f32) * 1.222)
     } else {
-        Some(-30.0 + ((v as f32 - 10.0) / 90.0) * 30.0)
+        // 10%..100% -> -27.0..0.0 dB (uniform 3.0 dB per 10% step post-LADSPA)
+        Some(-27.0 + ((v as f32 - 10.0) / 90.0) * 27.0)
+    }
+}
+
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+fn volume_to_base_pa_raw(vol: u32) -> u32 {
+    match volume_to_base_db(vol) {
+        Some(db) => (65536.0f32 * 10.0f32.powf(db / 60.0)).round().clamp(1.0, 65536.0) as u32,
+        None => 0,
     }
 }
 
@@ -911,10 +921,10 @@ fn volume_to_base_db(vol: u32) -> Option<f32> {
 fn base_db_to_volume(db: f32) -> u32 {
     if db <= -55.0 {
         0
-    } else if db <= -30.0 {
-        (((db + 38.0) / 0.8).round() as i32).clamp(1, 10) as u32
+    } else if db <= -27.0 {
+        (((db + 39.22) / 1.222).round() as i32).clamp(1, 10) as u32
     } else {
-        ((10.0 + ((db + 30.0) / 30.0) * 90.0).round() as i32).clamp(10, 100) as u32
+        ((10.0 + ((db + 27.0) / 27.0) * 90.0).round() as i32).clamp(10, 100) as u32
     }
 }
 
@@ -961,17 +971,15 @@ fn apply_volume(vol: u32) {
     #[cfg(feature = "base")]
     {
         // Base Capsule routes master -> awsm_sink (LADSPA compressor) -> alsa_playback.
-        // Keep master at 100% so LADSPA never squashes 80/90/100%, and scale alsa_playback in dB.
-        let vol_arg = match volume_to_base_db(vol) {
-            Some(db) => format!("{db:.2}dB"),
-            None => "0%".to_string(),
-        };
+        // Keep master at 100% so LADSPA never squashes 80/90/100%, and set alsa_playback using
+        // absolute raw pa_volume_t (never pass "-dB" to pactl, which treats "-" as relative!).
+        let pa_raw = volume_to_base_pa_raw(vol);
         let prefix = sock
             .as_ref()
             .map(|s| format!("PULSE_SERVER=unix:{s} "))
             .unwrap_or_default();
         let script = format!(
-            "{prefix}pactl set-sink-volume master 100% 2>/dev/null; {prefix}pactl set-sink-volume alsa_playback {vol_arg} 2>/dev/null"
+            "{prefix}pactl set-sink-volume master 65536 2>/dev/null; {prefix}pactl set-sink-volume alsa_playback {pa_raw} 2>/dev/null"
         );
         let mut cmd = Command::new("sh");
         cmd.args(["-c", &script]);
@@ -6627,12 +6635,15 @@ mod tests {
     #[test]
     fn maps_base_volume_to_perceptual_db_and_back() {
         assert_eq!(volume_to_base_db(0), None);
+        assert_eq!(volume_to_base_pa_raw(0), 0);
+        assert_eq!(volume_to_base_pa_raw(100), 65536);
         let db20 = volume_to_base_db(20).unwrap();
         let db80 = volume_to_base_db(80).unwrap();
         let db90 = volume_to_base_db(90).unwrap();
         let db100 = volume_to_base_db(100).unwrap();
-        assert!((db20 - (-26.67)).abs() < 0.1, "expected ~-26.67 dB at 20%, got {db20}");
-        assert!(db100 > db90 && db90 > db80 && (db100 - db80) >= 6.0);
+        assert!((db20 - (-24.0)).abs() < 0.1, "expected -24.0 dB at 20%, got {db20}");
+        assert!(db100 > db90 && db90 > db80 && (db100 - db80) >= 5.9);
+        assert_eq!(volume_to_base_pa_raw(20), 26090);
         for v in [0u32, 5, 10, 20, 35, 50, 70, 80, 90, 100] {
             if let Some(db) = volume_to_base_db(v) {
                 assert_eq!(base_db_to_volume(db), v);

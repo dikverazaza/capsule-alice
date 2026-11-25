@@ -1301,15 +1301,18 @@ async fn execute_spp_command(cmd: &str, shared: &SharedState) -> Vec<String> {
             if send_alice_ipc(&format!("VOL|{v}")).await.is_none() {
                 if let Some(sock) = find_pulse_socket() {
                     if is_base_capsule() {
-                        let _ = run_pactl(&sock, &["set-sink-volume", "master", "100%"]);
-                        let arg = if v == 0 {
-                            "0%".to_string()
-                        } else if v <= 10 {
-                            format!("{:.2}dB", -38.0 + (v as f32) * 0.8)
+                        let _ = run_pactl(&sock, &["set-sink-volume", "master", "65536"]);
+                        let pa_raw: u32 = if v == 0 {
+                            0
                         } else {
-                            format!("{:.2}dB", -30.0 + ((v as f32 - 10.0) / 90.0) * 30.0)
+                            let db = if v <= 10 {
+                                -39.22 + (v as f32) * 1.222
+                            } else {
+                                -27.0 + ((v as f32 - 10.0) / 90.0) * 27.0
+                            };
+                            (65536.0f32 * 10.0f32.powf(db / 60.0)).round().clamp(1.0, 65536.0) as u32
                         };
-                        let _ = run_pactl(&sock, &["set-sink-volume", "alsa_playback", &arg]);
+                        let _ = run_pactl(&sock, &["set-sink-volume", "alsa_playback", &pa_raw.to_string()]);
                     } else {
                         let _ = run_pactl(&sock, &["set-sink-volume", "master", &format!("{v}%")]);
                     }

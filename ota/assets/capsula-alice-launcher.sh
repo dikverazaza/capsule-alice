@@ -67,13 +67,13 @@ if [ -n "$PULSE_SOCK" ]; then
 fi
 
 # Never raise the speaker volume. Only cap it when above safe restart threshold.
-# Base routes master -> awsm_ladspa -> alsa_playback, so keep master=100% and cap alsa_playback at -26.7dB (~36%).
+# Base routes master -> awsm_ladspa -> alsa_playback, so keep master=100% and cap alsa_playback at 26092 (20% = -24 dB).
 if [ -e /dev/led_multi_ctrl ] || [ "$(cat /etc/capsula-model 2>/dev/null)" = "base" ]; then
-    pactl set-sink-volume master 100% 2>/dev/null
+    pactl set-sink-volume master 65536 2>/dev/null
     _vol=$(pactl get-sink-volume alsa_playback 2>/dev/null | grep -o '[0-9]*%' | head -n 1 | tr -d '%')
     case "$_vol" in
         ''|*[!0-9]*) ;;
-        *) [ "$_vol" -gt 40 ] && pactl set-sink-volume alsa_playback -26.70dB 2>/dev/null ;;
+        *) [ "$_vol" -gt 45 ] && pactl set-sink-volume alsa_playback 26092 2>/dev/null ;;
     esac
     _speex_vol="115%"
 else

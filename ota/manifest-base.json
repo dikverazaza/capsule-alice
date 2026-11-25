@@ -1,6 +1,6 @@
 {
-  "version": "20261125.38",
-  "tag": "v20261125.38",
+  "version": "20261125.39",
+  "tag": "v20261125.39",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -46,8 +46,8 @@
       "dest": "/usr/bin/capsula-alice",
       "asset": "base-capsula-alice",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-alice&branch=main",
-      "sha256": "93505e69a3d517ec64054963d3f4a52277704fe7995f15f9ffec5d8dba9a7b27",
-      "size": 2350504,
+      "sha256": "f1e5dd94cc94ab4e030db4a303ef8ad69ae438b5e0f52d24e1266db2f18fb6be",
+      "size": 2351992,
       "mode": "755"
     },
     {
@@ -94,16 +94,16 @@
       "dest": "/usr/bin/capsula-alice-launcher.sh",
       "asset": "capsula-alice-launcher.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice-launcher.sh&branch=main",
-      "sha256": "022bcc69c4fd2987fb2aa7dedb1444ad37464bdfa2741f4b20e31e10c50fbb66",
-      "size": 5634,
+      "sha256": "3b2b3641aebc1c12a80c2203f92838cf2234694641c7ac9a0847d65dc06d35b7",
+      "size": 5638,
       "mode": "755"
     },
     {
       "dest": "/usr/bin/capsula-bt",
       "asset": "capsula-bt",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-bt&branch=main",
-      "sha256": "b5eddba00925d183e14570debb457b77c4d1be814ce724328778e4e25f1b57bb",
-      "size": 2699296,
+      "sha256": "432bcbb7999b63d755facf82e51e84912f3241fbffeda0c5cf0aeb5466e76732",
+      "size": 2698880,
       "mode": "755"
     },
     {
