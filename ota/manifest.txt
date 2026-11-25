@@ -1,6 +1,6 @@
 V|1
-VERSION|20261125.35
-FILE|/usr/bin/capsula-ota|capsula-ota.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main|5b3787cf03c26aad19e45f2ee0731c06da45c7013d551f03ed05c491ceafe6e0|32293|755
+VERSION|20261125.36
+FILE|/usr/bin/capsula-ota|capsula-ota.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main|05b69a7a790ba9ee8abc447e094017df60090c5f4285dc50fa6164184128b9e7|32410|755
 FILE|/etc/init.d/S98capsula-ota|S98capsula-ota|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S98capsula-ota&branch=main|25b17776a06d6da0e704baff35f465beb373bd57a7a081c5f8c818ba541ba0e2|1213|755
 FILE|/etc/capsula-ota.conf|capsula-ota.conf|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.conf&branch=main|c11627b35d64a090a4d58d7aade07b9cd485ff4ce5a83b8b6d5315b347c076bb|2027|644
 FILE|/etc/init.d/S50avahi-daemon|S50avahi-daemon|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S50avahi-daemon&branch=main|c0c60545f7bb158ff3c82c06a1e80b983f6b684027f89d1e353562df9134fa55|1537|755

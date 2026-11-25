@@ -130,7 +130,7 @@ if [ -z "${CAPSULA_OTA_BACKUP_HOME:-}" ]; then
     _ota_avail=$(available_kb "$OTA_HOME")
     case "$_ota_avail" in
         ''|*[!0-9]*) ;;
-        *) [ "$_ota_avail" -lt 12000 ] && BACKUP="/tmp/capsula-ota-backup" ;;
+        *) [ "$_ota_avail" -lt 24000 ] && BACKUP="/tmp/capsula-ota-backup" ;;
     esac
 fi
 LOG_FILE="/tmp/capsula-ota.log"
@@ -466,6 +466,7 @@ restore_snapshot() {
     killall -9 capsula-alice-launcher.sh 2>/dev/null
     rm -rf /var/run/capsula-alice-launcher.lock 2>/dev/null
     killall -9 capsula-alice wakewordd capsula-yandex ring_daemon 2>/dev/null
+    rm -f /usr/bin/*.new /etc/init.d/*.new 2>/dev/null
     _rollback_ok=1
     while IFS='|' read -r _dest _mode; do
         [ -n "$_dest" ] || continue
@@ -742,8 +743,8 @@ do_check() {
     while IFS='|' read -r dest asset url sha size mode; do
         grep -Fqx "$asset" "$WORK/skip.list" >/dev/null 2>&1 && continue
         staged="$WORK/$asset"
-        cp -f "$staged" "$dest.new" 2>/dev/null || { installed_ok=0; break; }
-        chmod "$mode" "$dest.new" 2>/dev/null || { installed_ok=0; break; }
+        cp -f "$staged" "$dest.new" 2>/dev/null || { rm -f "$dest.new" 2>/dev/null; installed_ok=0; break; }
+        chmod "$mode" "$dest.new" 2>/dev/null || { rm -f "$dest.new" 2>/dev/null; installed_ok=0; break; }
         sync
         # A live executable can reject rename with ETXTBSY. Stop that service
         # and retry instead of rolling back an otherwise verified update.

@@ -1,13 +1,13 @@
 {
-  "version": "20261125.35",
-  "tag": "v20261125.35",
+  "version": "20261125.36",
+  "tag": "v20261125.36",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
       "asset": "capsula-ota.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main",
-      "sha256": "5b3787cf03c26aad19e45f2ee0731c06da45c7013d551f03ed05c491ceafe6e0",
-      "size": 32293,
+      "sha256": "05b69a7a790ba9ee8abc447e094017df60090c5f4285dc50fa6164184128b9e7",
+      "size": 32410,
       "mode": "755"
     },
     {
