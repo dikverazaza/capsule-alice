@@ -1,0 +1,95 @@
+{
+  "tag": "v20261125.34",
+  "version": "20261125.34",
+  "name": "Capsule Alice OTA 20261125.34 (Base 2019)",
+  "manifest_txt": "manifest-base.txt",
+  "manifest_json": "manifest-base.json",
+  "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
+  "body": "OTA release 20261125.34 for Base VK Capsule (2019)\n\n- Native Rust Alice build (--features base) with /dev/input/event0 capacitive tap & rotary volume gesture + /dev/input/event1 mic switch\n- ryysel/capsula-led clock displayed only in idle silence, yielding to voice/music/mute/nightlight/volume/weather ring states\n- Auto-detects base model in capsula-ota via manifest-base.txt",
+  "files": [
+    {
+      "dest": "/usr/bin/capsula-ota",
+      "asset": "capsula-ota.sh",
+      "source": "ota/assets/capsula-ota.sh",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/init.d/S98capsula-ota",
+      "asset": "S98capsula-ota",
+      "source": "ota/assets/S98capsula-ota",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/capsula-ota.conf",
+      "asset": "capsula-ota.conf",
+      "source": "ota/assets/capsula-ota.conf",
+      "mode": "644"
+    },
+    {
+      "dest": "/etc/init.d/S50avahi-daemon",
+      "asset": "S50avahi-daemon",
+      "source": "ota/assets/S50avahi-daemon",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/init.d/S97voice-agent.sh",
+      "asset": "base-S97voice-agent.sh",
+      "source": "ota/assets/base/S97voice-agent.sh",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-alice",
+      "asset": "base-capsula-alice",
+      "source": "ota/assets/base/capsula-alice",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/ring_daemon",
+      "asset": "base-ring_daemon",
+      "source": "ota/assets/base/ring_daemon",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-led",
+      "asset": "capsula-led",
+      "source": "ota/assets/base/capsula-led",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/wakewordd",
+      "asset": "wakewordd",
+      "source": "ota/assets/wakewordd",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-audio",
+      "asset": "capsula-audio",
+      "source": "ota/assets/capsula-audio",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-yandex",
+      "asset": "capsula-yandex",
+      "source": "ota/assets/capsula-yandex",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-alice-launcher.sh",
+      "asset": "capsula-alice-launcher.sh",
+      "source": "ota/assets/capsula-alice-launcher.sh",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-bt",
+      "asset": "capsula-bt",
+      "source": "ota/assets/capsula-bt",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/init.d/S60bluetooth",
+      "asset": "S60bluetooth",
+      "source": "ota/assets/S60bluetooth",
+      "mode": "755"
+    }
+  ]
+}

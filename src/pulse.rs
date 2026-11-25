@@ -42,19 +42,9 @@ struct PulseContext {
 
 impl PulseContext {
     async fn discover() -> Result<Self> {
-        let listing = fs::read_to_string("/proc/net/unix")
-            .context("не удалось прочитать /proc/net/unix для поиска PulseAudio")?;
-        let socket_path = listing.lines().filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            fields.last().copied()
-        }).find(|path| path.starts_with("/tmp/pulse-") && path.ends_with("/native"))
-            .ok_or_else(|| anyhow!("штатный PulseAudio socket пока не найден"))?;
-        let metadata = fs::symlink_metadata(socket_path)
-            .with_context(|| format!("не удалось проверить PulseAudio socket {socket_path}"))?;
-        if !metadata.file_type().is_socket() {
-            return Err(anyhow!("обнаруженный PulseAudio endpoint не является Unix socket"));
-        }
-        let context = Self { server: format!("unix:{socket_path}") };
+        let server = crate::player::discover_pulse_server()
+            .context("штатный PulseAudio socket пока не найден")?;
+        let context = Self { server };
         let output = context.run("pactl", &["info"], Duration::from_secs(5)).await?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() || !stdout.contains("Server Name: pulseaudio") {
@@ -809,17 +799,12 @@ pub async fn suppress_vk_response(reason: &str) {
 /// Воспроизводит нативный короткий звук подтверждения перехвата команды через PulseAudio
 pub fn play_ack_sound() {
     tokio::spawn(async {
-        if let Ok(listing) = std::fs::read_to_string("/proc/net/unix") {
-            if let Some(socket_path) = listing.lines().filter_map(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                fields.last().copied()
-            }).find(|path| path.starts_with("/tmp/pulse-") && path.ends_with("/native")) {
-                let _ = tokio::process::Command::new("paplay")
-                    .env("PULSE_SERVER", format!("unix:{socket_path}"))
-                    .arg("/data/capsula-hub/ack.wav")
-                    .output()
-                    .await;
-            }
+        if let Ok(server) = crate::player::discover_pulse_server() {
+            let _ = tokio::process::Command::new("paplay")
+                .env("PULSE_SERVER", server)
+                .arg("/data/capsula-hub/ack.wav")
+                .output()
+                .await;
         }
     });
 }

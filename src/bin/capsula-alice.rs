@@ -33,6 +33,14 @@ use tokio_tungstenite::{
 
 const UNIPROXY_URL: &str = "wss://uniproxy.alice.ya.ru/uni.ws";
 const FIFO_RING: &str = "/tmp/ring.fifo";
+#[cfg(feature = "base")]
+const MODEL_ID: &str = "base";
+#[cfg(not(feature = "base"))]
+const MODEL_ID: &str = "mini";
+#[cfg(feature = "base")]
+const BT_DEVICE_NAME: &str = "Alice Capsule";
+#[cfg(not(feature = "base"))]
+const BT_DEVICE_NAME: &str = "Alice Capsule Mini";
 /// Сколько Алиса ждёт НАЧАЛА фразы пользователя после wake-слова (5 с).
 const COMMAND_LISTEN_WINDOW: Duration = Duration::from_secs(5);
 /// Сколько Алиса ждёт продолжения диалога после окончания своей реплики (5.0 с).
@@ -214,6 +222,7 @@ static TIMER_STATE_FILE: &str = "/tmp/alice_timers.json";
 static MIC_STATUS_FILE: &str = "/tmp/mic.status";
 static FIFO_MIC_CONTROL: &str = "/tmp/mic.control";
 static MIC_MUTED: AtomicBool = AtomicBool::new(false);
+#[cfg_attr(feature = "base", allow(dead_code))]
 static LAST_MIC_MUTE_TOGGLE: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_VOLUME_TOUCH: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -417,6 +426,12 @@ const CHUNK_BYTES: usize = CHUNK_SAMPLES * 2; // 16-bit mono (640 bytes)
 // ---------------------------------------------------------------------------
 static CACHED_PULSE_SOCK: Mutex<Option<String>> = Mutex::new(None);
 
+fn is_pulse_socket_path(path: &str) -> bool {
+    (path.starts_with("/tmp/pulse-") && path.ends_with("/native"))
+        || path == "/run/pulse/native"
+        || path == "/var/run/pulse/native"
+}
+
 fn find_pulse_socket() -> Option<String> {
     if let Ok(guard) = CACHED_PULSE_SOCK.lock() {
         if let Some(ref cached) = *guard {
@@ -427,14 +442,22 @@ fn find_pulse_socket() -> Option<String> {
     }
     let mut found = None;
     if let Ok(content) = fs::read_to_string("/proc/net/unix") {
+        let mut system_fallback = None;
         for line in content.lines() {
-            if let Some(idx) = line.find("/tmp/pulse-") {
-                let path = &line[idx..];
-                if path.ends_with("/native") && Path::new(path).exists() {
+            let Some(path) = line.split_whitespace().last() else {
+                continue;
+            };
+            if is_pulse_socket_path(path) && Path::new(path).exists() {
+                if path.starts_with("/tmp/pulse-") {
                     found = Some(path.to_string());
                     break;
+                } else if system_fallback.is_none() {
+                    system_fallback = Some(path.to_string());
                 }
             }
+        }
+        if found.is_none() {
+            found = system_fallback;
         }
     }
     if found.is_none() {
@@ -448,6 +471,14 @@ fn find_pulse_socket() -> Option<String> {
                         break;
                     }
                 }
+            }
+        }
+    }
+    if found.is_none() {
+        for sys_sock in ["/run/pulse/native", "/var/run/pulse/native"] {
+            if Path::new(sys_sock).exists() {
+                found = Some(sys_sock.to_string());
+                break;
             }
         }
     }
@@ -542,6 +573,7 @@ fn reset_to_waiting(state: &mut &'static str) {
 // D4: a=11, b=13, c=12, d=15, e=14, f=9, g=10
 // Colon: top=17, bottom=16
 // ---------------------------------------------------------------------------
+#[cfg_attr(feature = "base", allow(dead_code))]
 struct DigitPins {
     a: usize,
     b: usize,
@@ -552,13 +584,20 @@ struct DigitPins {
     g: usize,
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 const D1: DigitPins = DigitPins { a: 2, b: 29, c: 22, d: 18, e: 23, f: 30, g: 25 };
+#[cfg_attr(feature = "base", allow(dead_code))]
 const D2: DigitPins = DigitPins { a: 27, b: 26, c: 20, d: 19, e: 24, f: 28, g: 21 };
+#[cfg_attr(feature = "base", allow(dead_code))]
 const D3: DigitPins = DigitPins { a: 1, b: 3, c: 8, d: 6, e: 7, f: 5, g: 4 };
+#[cfg_attr(feature = "base", allow(dead_code))]
 const D4: DigitPins = DigitPins { a: 11, b: 13, c: 12, d: 15, e: 14, f: 9, g: 10 };
+#[cfg_attr(feature = "base", allow(dead_code))]
 const COLON_TOP: usize = 17;
+#[cfg_attr(feature = "base", allow(dead_code))]
 const COLON_BOTTOM: usize = 16;
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn get_char_mask(ch: char) -> u8 {
     match ch {
         '0' | 'O' => 0b00111111, // a b c d e f
@@ -592,6 +631,7 @@ fn get_char_mask(ch: char) -> u8 {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn get_digit_mask(d: u32) -> u8 {
     match d {
         0..=9 => get_char_mask((b'0' + (d as u8)) as char),
@@ -599,6 +639,7 @@ fn get_digit_mask(d: u32) -> u8 {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn apply_digit_mask(pins: &DigitPins, mask: u8, leds: &mut [bool; 31]) {
     if (mask & 0x01) != 0 { leds[pins.a] = true; }
     if (mask & 0x02) != 0 { leds[pins.b] = true; }
@@ -609,6 +650,7 @@ fn apply_digit_mask(pins: &DigitPins, mask: u8, leds: &mut [bool; 31]) {
     if (mask & 0x40) != 0 { leds[pins.g] = true; }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn format_temp_4chars(temp_c: i32) -> [char; 4] {
     let t = temp_c.clamp(-99, 99);
     let dig = |n: u32| -> char { (b'0' + (n as u8)) as char };
@@ -627,6 +669,7 @@ fn format_temp_4chars(temp_c: i32) -> [char; 4] {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn format_volume_4chars(vol: u32) -> [char; 4] {
     let dig = |n: u32| -> char { (b'0' + ((n % 10) as u8)) as char };
     let v = vol.min(100);
@@ -639,6 +682,7 @@ fn format_volume_4chars(vol: u32) -> [char; 4] {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn render_chars_4(chars: [char; 4], leds: &mut [bool; 31]) {
     let pins = [&D1, &D2, &D3, &D4];
     for (p, &ch) in pins.iter().zip(chars.iter()) {
@@ -649,6 +693,7 @@ fn render_chars_4(chars: [char; 4], leds: &mut [bool; 31]) {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 #[derive(Clone, Copy)]
 enum ScreenOverlay {
     Volume(u32),
@@ -656,20 +701,40 @@ enum ScreenOverlay {
     Text([char; 4], bool),
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 static SCREEN_OVERLAY: std::sync::Mutex<Option<(ScreenOverlay, Instant)>> = std::sync::Mutex::new(None);
 static LAST_OUTDOOR_TEMP: std::sync::Mutex<Option<(i32, Instant)>> = std::sync::Mutex::new(None);
 static CLOCK_WEATHER_CYCLE: AtomicBool = AtomicBool::new(true);
+#[cfg_attr(feature = "base", allow(dead_code))]
 static WHISPER_DIM_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 static CURRENT_VOLUME: AtomicU32 = AtomicU32::new(20);
 
 fn show_screen_overlay(kind: ScreenOverlay, dur: Duration) {
+    #[cfg(not(feature = "base"))]
     if let Ok(mut g) = SCREEN_OVERLAY.lock() {
         *g = Some((kind, Instant::now() + dur));
+    }
+    #[cfg(feature = "base")]
+    {
+        let _ = (kind, dur);
     }
 }
 
 fn show_volume_overlay(vol: u32) {
+    #[cfg(not(feature = "base"))]
     show_screen_overlay(ScreenOverlay::Volume(vol), Duration::from_millis(1800));
+    #[cfg(feature = "base")]
+    let _ = vol;
+}
+
+fn display_weather_temp(temp: i32, dur_secs: u64) {
+    #[cfg(feature = "base")]
+    {
+        let _ = dur_secs;
+        set_ring(&format!("weather {temp}"));
+    }
+    #[cfg(not(feature = "base"))]
+    show_screen_overlay(ScreenOverlay::Temperature(temp), Duration::from_secs(dur_secs));
 }
 
 fn show_night_screen_badge(ring_cmd: &str) {
@@ -791,7 +856,7 @@ fn record_weather_temp(query: &str, reply: &str, show_now: bool) -> Option<i32> 
     }
     println!("[Weather LED] Определена температура: {temp}°C");
     if show_now && CLOCK_WEATHER_CYCLE.load(Ordering::Relaxed) {
-        show_screen_overlay(ScreenOverlay::Temperature(temp), Duration::from_secs(14));
+        display_weather_temp(temp, 14);
     }
     Some(temp)
 }
@@ -874,6 +939,7 @@ fn set_volume_level(vol: u32) {
     set_ring_volume(clamped);
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn read_als_raw() -> Option<f32> {
     if let Ok(s) = fs::read_to_string("/sys/bus/iio/devices/iio:device0/in_illuminance_clear_raw") {
         s.trim().parse::<f32>().ok()
@@ -882,6 +948,7 @@ fn read_als_raw() -> Option<f32> {
     }
 }
 
+#[cfg_attr(feature = "base", allow(dead_code))]
 fn als_to_brightness(raw: f32) -> u8 {
     let r = raw.max(0.0);
     if r <= 2.0 {
@@ -894,6 +961,12 @@ fn als_to_brightness(raw: f32) -> u8 {
     }
 }
 
+#[cfg(feature = "base")]
+fn spawn_clock_daemon() {
+    println!("[Screen] Base Capsule: часы capsula-led в тишине отображает ring_daemon на LED-кольце.");
+}
+
+#[cfg(not(feature = "base"))]
 fn spawn_clock_daemon() {
     std::thread::Builder::new().name("capsula-clock".into()).spawn(move || {
         let mut last_state = [false; 31];
@@ -3395,14 +3468,23 @@ fn calculate_alarm_diff_secs(target_h: u32, target_m: u32) -> u64 {
     diff as u64
 }
 
+fn resolve_alarm_sound_path(kind: &str) -> &'static str {
+    let candidates: [&str; 2] = if kind == "alarm" {
+        ["/usr/share/sounds/alarm_ring.wav", "/usr/share/voice-agent/09_alarm.opus"]
+    } else {
+        ["/usr/share/sounds/timer_ring.wav", "/usr/share/voice-agent/10_timer_1.opus"]
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|p| Path::new(p).exists())
+        .unwrap_or(candidates[0])
+}
+
 fn play_alarm_sound(kind: &str) {
     let sock = find_pulse_socket();
     let mut cmd = Command::new("paplay");
-    let file = if kind == "alarm" {
-        "/usr/share/sounds/alarm_ring.wav"
-    } else {
-        "/usr/share/sounds/timer_ring.wav"
-    };
+    let file = resolve_alarm_sound_path(kind);
     cmd.args(["--device=master", file]);
     if let Some(ref s) = sock {
         cmd.env("PULSE_SERVER", format!("unix:{s}"));
@@ -3428,7 +3510,7 @@ fn enable_bluetooth() -> String {
         return reply;
     }
     let _ = Command::new("hciconfig").args(["hci0", "up"]).status();
-    let _ = Command::new("hciconfig").args(["hci0", "name", "Alice Capsule Mini"]).status();
+    let _ = Command::new("hciconfig").args(["hci0", "name", BT_DEVICE_NAME]).status();
     let _ = Command::new("hciconfig").args(["hci0", "class", "0x200414"]).status();
     let _ = Command::new("hciconfig").args(["hci0", "sspmode", "1"]).status();
     let _ = Command::new("hciconfig").args(["hci0", "piscan"]).status();
@@ -3446,7 +3528,7 @@ fn enable_bluetooth() -> String {
         let _ = Command::new("pactl").env("PULSE_SERVER", &env_s).args(["load-module", "module-bluetooth-discover", "headset=native"]).status();
         let _ = Command::new("pactl").env("PULSE_SERVER", &env_s).args(["load-module", "module-bluetooth-policy"]).status();
     }
-    "Блютуз включен. Имя колонки — Alice Capsule Mini. Теперь вы можете подключиться с телефона.".to_string()
+    format!("Блютуз включен. Имя колонки — {BT_DEVICE_NAME}. Теперь вы можете подключиться с телефона.")
 }
 
 fn disable_bluetooth() {
@@ -3477,7 +3559,7 @@ fn get_bluetooth_status() -> String {
                     return "К колонке подключено устройство по блютуз.".to_string();
                 }
             }
-            return "Блютуз включен. Имя колонки — Alice Capsule Mini. Колонка готова к подключению.".to_string();
+            return format!("Блютуз включен. Имя колонки — {BT_DEVICE_NAME}. Колонка готова к подключению.");
         }
     }
     "Блютуз выключен.".to_string()
@@ -3505,6 +3587,213 @@ fn plural_russian(n: u32, one: &str, two_four: &str, five_many: &str) -> String 
 // обрабатывает кнопки Vol+/Vol-. Алиса раньше держала свой счётчик от 50% и
 // перетирала настройку Маруси абсолютным значением. Здесь НЕ трогаем громкость.
 
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+fn wrap_angle_delta(mut delta: f32) -> f32 {
+    while delta > std::f32::consts::PI {
+        delta -= 2.0 * std::f32::consts::PI;
+    }
+    while delta < -std::f32::consts::PI {
+        delta += 2.0 * std::f32::consts::PI;
+    }
+    delta
+}
+
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+#[derive(Default)]
+struct TouchRingTracker {
+    pressed: bool,
+    cur_x: i32,
+    cur_y: i32,
+    has_x: bool,
+    has_y: bool,
+    start_xy: Option<(f32, f32)>,
+    max_travel: f32,
+    prev_angle: Option<f32>,
+    accum_rad: f32,
+    drag_steps: u32,
+}
+
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+impl TouchRingTracker {
+    const CENTER: f32 = 275.0;
+    const RING_MIN_RADIUS: f32 = 65.0;
+    const STEP_RAD: f32 = 0.42;
+
+    fn begin_touch(&mut self) {
+        self.pressed = true;
+        self.has_x = false;
+        self.has_y = false;
+        self.start_xy = None;
+        self.max_travel = 0.0;
+        self.prev_angle = None;
+        self.accum_rad = 0.0;
+        self.drag_steps = 0;
+    }
+
+    fn push_x(&mut self, x: i32) {
+        self.cur_x = x;
+        self.has_x = true;
+    }
+
+    fn push_y(&mut self, y: i32) {
+        self.cur_y = y;
+        self.has_y = true;
+    }
+
+    /// Processes a coordinate frame and returns volume step deltas (-1 or +1 per 5% notch).
+    fn commit_point(&mut self) -> i32 {
+        if !self.pressed || !self.has_x || !self.has_y {
+            return 0;
+        }
+        let x = self.cur_x as f32;
+        let y = self.cur_y as f32;
+        let (sx, sy) = *self.start_xy.get_or_insert((x, y));
+        let travel = ((x - sx).powi(2) + (y - sy).powi(2)).sqrt();
+        if travel > self.max_travel {
+            self.max_travel = travel;
+        }
+        let dx = x - Self::CENTER;
+        let dy = y - Self::CENTER;
+        let radius = (dx * dx + dy * dy).sqrt();
+        if radius < Self::RING_MIN_RADIUS {
+            self.prev_angle = None;
+            return 0;
+        }
+        let angle = dy.atan2(dx);
+        let mut notch_delta = 0;
+        if let Some(prev) = self.prev_angle {
+            let d = wrap_angle_delta(angle - prev);
+            if d.abs() <= 1.2 {
+                self.accum_rad += d;
+                while self.accum_rad >= Self::STEP_RAD {
+                    self.accum_rad -= Self::STEP_RAD;
+                    self.drag_steps += 1;
+                    notch_delta += 1;
+                }
+                while self.accum_rad <= -Self::STEP_RAD {
+                    self.accum_rad += Self::STEP_RAD;
+                    self.drag_steps += 1;
+                    notch_delta -= 1;
+                }
+            }
+        }
+        self.prev_angle = Some(angle);
+        notch_delta
+    }
+
+    /// Ends touch and returns true if this touch was a clean tap (no circular drag).
+    fn end_touch(&mut self) -> bool {
+        let was_tap = self.pressed && self.drag_steps == 0 && self.max_travel < Self::RING_MIN_RADIUS;
+        self.pressed = false;
+        self.prev_angle = None;
+        self.accum_rad = 0.0;
+        was_tap
+    }
+}
+
+#[cfg(feature = "base")]
+fn read_base_mic_muted() -> Option<bool> {
+    use std::os::unix::io::AsRawFd;
+    let file = File::open("/dev/input/event1").ok()?;
+    let mut sw_bits = [0u8; 8];
+    // EVIOCGSW(8) = _IOC(_IOC_READ=2, 'E'=0x45, 0x1b, 8) = 0x8008_451b
+    const EVIOCGSW_8: libc::c_ulong = 0x8008_451b;
+    let ret = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGSW_8 as _, sw_bits.as_mut_ptr()) };
+    if ret >= 0 {
+        // SW_MICROPHONE_INSERT (code 4): hardware reports 1=mic ON, 0=mic MUTED
+        let on = (sw_bits[0] & (1 << 4)) != 0;
+        Some(!on)
+    } else {
+        None
+    }
+}
+
+#[cfg(feature = "base")]
+async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
+    tokio::spawn(async move {
+        println!("[Touch] Base Capsule: сенсорная панель {} (тап=Алиса, свайп=громкость) активна.", INPUT_EVENT_DEV);
+        let mut file = match tokio::fs::File::open(INPUT_EVENT_DEV).await {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("[Touch] Не удалось открыть {}: {e}", INPUT_EVENT_DEV);
+                return;
+            }
+        };
+
+        let mut buf = [0u8; 24];
+        let mut tracker = TouchRingTracker::default();
+        let mut touch_down_at = Instant::now();
+        while file.read_exact(&mut buf).await.is_ok() {
+            let ev_type = u16::from_le_bytes([buf[16], buf[17]]);
+            let ev_code = u16::from_le_bytes([buf[18], buf[19]]);
+            let ev_val = i32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+
+            match (ev_type, ev_code) {
+                (1, 330) => {
+                    if ev_val == 1 {
+                        tracker.begin_touch();
+                        touch_down_at = Instant::now();
+                    } else if ev_val == 0 {
+                        let short_hold = touch_down_at.elapsed() < Duration::from_millis(900);
+                        if tracker.end_touch() && short_hold {
+                            if ALARM_RINGING.swap(false, Ordering::SeqCst) {
+                                let _ = Command::new("killall").args(["-9", "paplay"]).status();
+                                set_ring_idle();
+                                println!("\n[Touch] Тап остановил звонок будильника/таймера.");
+                            } else if MIC_MUTED.load(Ordering::SeqCst) {
+                                println!("\n[Touch] Тап при выключенном микрофоне.");
+                                set_ring("mute");
+                            } else {
+                                println!("\n[Touch] Тап по верхней панели: пробуждение Алисы!");
+                                stop_speech();
+                                set_ring("listen");
+                                let _ = wake_tx.try_send(());
+                            }
+                        }
+                    }
+                }
+                (3, 53) => tracker.push_x(ev_val),
+                (3, 54) => tracker.push_y(ev_val),
+                (0, 0) => {
+                    let steps = tracker.commit_point();
+                    if steps != 0 {
+                        let cur = CURRENT_VOLUME.load(Ordering::SeqCst) as i32;
+                        let new_vol = (cur + steps * 5).clamp(0, 100) as u32;
+                        if new_vol != cur as u32 {
+                            set_volume_level(new_vol);
+                            println!("[Touch] Круговой жест громкости: {new_vol}%");
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        println!("[Mic Switch] Base Capsule: мониторинг аппаратного переключателя /dev/input/event1 активен.");
+        let mut sw_file = match tokio::fs::File::open("/dev/input/event1").await {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("[Mic Switch] Не удалось открыть /dev/input/event1: {e}");
+                return;
+            }
+        };
+        let mut buf = [0u8; 24];
+        while sw_file.read_exact(&mut buf).await.is_ok() {
+            let ev_type = u16::from_le_bytes([buf[16], buf[17]]);
+            let ev_code = u16::from_le_bytes([buf[18], buf[19]]);
+            let ev_val = i32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+            if ev_type == 5 && ev_code == 4 {
+                let mute = ev_val == 0;
+                println!("\n[Mic Switch] Аппаратный переключатель микрофона -> {}", if mute { "MUTE" } else { "UNMUTE" });
+                apply_mic_mute(mute, true);
+            }
+        }
+    });
+}
+
+#[cfg(not(feature = "base"))]
 async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
     tokio::spawn(async move {
         println!("[Touch] Мониторинг сенсорной панели /dev/input/event0 активен.");
@@ -3595,14 +3884,20 @@ async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("\n=======================================================");
-    println!(">>> NATIVE RUST ALICE DAEMON FOR VK CAPSULE MINI <<<");
+    if cfg!(feature = "base") {
+        println!(">>> NATIVE RUST ALICE DAEMON FOR VK CAPSULE BASE <<<");
+    } else {
+        println!(">>> NATIVE RUST ALICE DAEMON FOR VK CAPSULE MINI <<<");
+    }
     println!("100% Автономная работа на устройстве (без компьютера)");
-    println!("Архитектура: aarch64-unknown-linux-musl (чистый Rust)");
+    println!("Архитектура: aarch64-unknown-linux-musl (модель: {MODEL_ID})");
     println!("=======================================================\n");
 
-    // Start background clock daemon for front 30-LED display
+    // Start background clock daemon (front matrix on Mini; ring clock in ring_daemon on Base)
     spawn_clock_daemon();
-    println!("[Screen] Цифровые часы запущены на передней матрице (IS31FL3236).");
+    if !cfg!(feature = "base") {
+        println!("[Screen] Цифровые часы запущены на передней матрице (IS31FL3236).");
+    }
     load_auto_whisper();
 
     // 0. Locate PulseAudio Socket and export PULSE_SERVER
@@ -3610,7 +3905,7 @@ async fn main() -> Result<()> {
         println!("[PulseAudio] Обнаружен сокет: {sock}");
         std::env::set_var("PULSE_SERVER", format!("unix:{sock}"));
     } else {
-        eprintln!("[PulseAudio] Предупреждение: сокет в /tmp/pulse-*/native не найден сразу.");
+        eprintln!("[PulseAudio] Предупреждение: PulseAudio сокет (/tmp/pulse-*/native или /run/pulse/native) не найден сразу.");
     }
     if let Some(vol) = read_pulse_master_volume() {
         CURRENT_VOLUME.store(vol, Ordering::SeqCst);
@@ -3643,7 +3938,8 @@ async fn main() -> Result<()> {
     // 3. Unmute speex source and mute Marusia in PulseAudio
     let mut mic_setup = Command::new("sh");
     mic_setup.arg("-c").arg(r#"
-SOCK=$(grep -o '/tmp/pulse-[^/]*/native' /proc/net/unix | head -n 1)
+SOCK=$(grep -oE '/tmp/pulse-[^/]*/native|/run/pulse/native|/var/run/pulse/native' /proc/net/unix | head -n 1)
+if [ -z "$SOCK" ] && [ -S /run/pulse/native ]; then SOCK=/run/pulse/native; fi
 if [ -n "$SOCK" ]; then
     pactl --server=unix:$SOCK set-source-volume speex 98304 2>/dev/null
     pactl --server=unix:$SOCK set-source-mute speex 0 2>/dev/null
@@ -3672,7 +3968,11 @@ fi
     let (wake_tx, mut wake_rx) = mpsc::channel(8);
     spawn_touch_monitor(wake_tx.clone()).await;
     spawn_mic_control_listener();
-    apply_mic_mute(false, false);
+    #[cfg(feature = "base")]
+    let initial_muted = read_base_mic_muted().unwrap_or(false);
+    #[cfg(not(feature = "base"))]
+    let initial_muted = false;
+    apply_mic_mute(initial_muted, false);
 
     // 5. Setup Uniproxy session & warm up Yandex Radio catalog in background
     let uniproxy = UniproxySession::new(token.clone());
@@ -5092,8 +5392,9 @@ async fn execute_command(
                 None => uniproxy.fetch_weather_silent().await,
             };
             if let Some(t) = temp_opt {
-                show_screen_overlay(ScreenOverlay::Temperature(t), Duration::from_secs(14));
-                speak_text_with_ws(&format!("Сейчас на улице {t} градусов, вывела на дисплей."), uniproxy, warm_ws.take(), speech_end_time, state).await;
+                display_weather_temp(t, 14);
+                let where_shown = if cfg!(feature = "base") { "на кольце подсветки" } else { "на дисплей" };
+                speak_text_with_ws(&format!("Сейчас на улице {t} градусов, вывела {where_shown}."), uniproxy, warm_ws.take(), speech_end_time, state).await;
             } else {
                 speak_text_with_ws("Пока не удалось получить температуру, попробую позже.", uniproxy, warm_ws.take(), speech_end_time, state).await;
             }
@@ -5592,6 +5893,7 @@ async fn handle_alice_ipc_command(cmd: &str, uniproxy: &UniproxySession) -> Stri
         let night_sp = nstate.get("speed").and_then(Value::as_u64).unwrap_or(100);
         let night_timer_rem = nstate.get("timer_rem").and_then(Value::as_u64).unwrap_or(0);
         return json!({
+            "model": MODEL_ID,
             "radio_active": radio_active,
             "radio_id": radio_id,
             "radio_title": radio_title,
@@ -5892,7 +6194,7 @@ async fn handle_alice_ipc_command(cmd: &str, uniproxy: &UniproxySession) -> Stri
             CLOCK_WEATHER_CYCLE.store(on, Ordering::SeqCst);
             if on {
                 if let Some(t) = current_cached_outdoor_temp() {
-                    show_screen_overlay(ScreenOverlay::Temperature(t), Duration::from_secs(6));
+                    display_weather_temp(t, 6);
                 }
             }
             return "ok".into();
@@ -6097,5 +6399,58 @@ mod tests {
         assert_eq!(night_ipc_to_ring_cmd("speed:150"), ("night_speed 1.50".into(), None));
         assert_eq!(night_ipc_to_ring_cmd("timer:30"), ("night_timer 1800".into(), Some(true)));
         assert_eq!(night_ipc_to_ring_cmd("tint:10,20,30"), ("night_tint 10 20 30".into(), Some(true)));
+    }
+
+    #[test]
+    fn matches_session_and_system_pulse_sockets() {
+        assert!(is_pulse_socket_path("/tmp/pulse-PKdhtXMmr18n/native"));
+        assert!(is_pulse_socket_path("/run/pulse/native"));
+        assert!(is_pulse_socket_path("/var/run/pulse/native"));
+        assert!(!is_pulse_socket_path("/run/dbus/system_bus_socket"));
+        assert!(!is_pulse_socket_path("/tmp/pulse-foo/cli"));
+    }
+
+    #[test]
+    fn resolves_alarm_sound_path_with_fallback() {
+        assert_eq!(resolve_alarm_sound_path("alarm"), "/usr/share/sounds/alarm_ring.wav");
+        assert_eq!(resolve_alarm_sound_path("timer"), "/usr/share/sounds/timer_ring.wav");
+    }
+
+    #[test]
+    fn touch_ring_tracker_handles_cw_ccw_and_tap() {
+        let mut t = TouchRingTracker::default();
+        // 1. Center short tap without drag -> triggers tap on release
+        t.begin_touch();
+        t.push_x(275);
+        t.push_y(275);
+        assert_eq!(t.commit_point(), 0);
+        t.push_x(290);
+        t.push_y(285);
+        assert_eq!(t.commit_point(), 0);
+        assert!(t.end_touch());
+
+        // 2. Circular CW swipe around perimeter -> positive step, NO tap on release
+        t.begin_touch();
+        let mut total_steps = 0;
+        for deg in (0..=90).step_by(15) {
+            let rad = (deg as f32).to_radians();
+            t.push_x((275.0 + 180.0 * rad.cos()) as i32);
+            t.push_y((275.0 + 180.0 * rad.sin()) as i32);
+            total_steps += t.commit_point();
+        }
+        assert!(total_steps >= 3, "expected positive CW volume notches, got {total_steps}");
+        assert!(!t.end_touch(), "drag release must not trigger tap");
+
+        // 3. Circular CCW swipe across -pi/+pi boundary -> negative step
+        t.begin_touch();
+        let mut ccw_steps = 0;
+        for deg in [165, 180, -165, -150, -135, -120] {
+            let rad = (deg as f32).to_radians();
+            t.push_x((275.0 + 180.0 * rad.cos()) as i32);
+            t.push_y((275.0 + 180.0 * rad.sin()) as i32);
+            ccw_steps += t.commit_point();
+        }
+        assert!(ccw_steps <= -2, "expected negative CCW volume notches across wrap, got {ccw_steps}");
+        assert!(!t.end_touch());
     }
 }

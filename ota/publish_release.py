@@ -79,11 +79,20 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def resolve_asset_url(base: str, asset: str) -> str:
-    rel = f"assets/{asset}"
+def resolve_asset_url(base: str, rel: str) -> str:
+    rel_clean = rel.lstrip("/")
+    if not rel_clean.startswith("assets/"):
+        rel_clean = f"assets/{rel_clean}"
     if "{path}" in base:
-        return base.replace("{path}", rel)
-    return f"{base.rstrip('/')}/{rel}"
+        return base.replace("{path}", rel_clean)
+    return f"{base.rstrip('/')}/{rel_clean}"
+
+
+def manifest_rel_path(item: dict) -> str:
+    src = str(item.get("source", ""))
+    if src.startswith("ota/assets/"):
+        return src[len("ota/"):]
+    return f"assets/{item['asset']}"
 
 
 def build_manifest(cfg: dict, base_override: str | None = None):
@@ -108,7 +117,7 @@ def build_manifest(cfg: dict, base_override: str | None = None):
         digest = sha256_file(source)
         size = source.stat().st_size
         asset = item["asset"]
-        url = resolve_asset_url(base, asset)
+        url = resolve_asset_url(base, manifest_rel_path(item))
         lines.append(
             "|".join(
                 [
@@ -170,10 +179,12 @@ def main() -> int:
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     manifest_txt, manifest_json, files = build_manifest(cfg, args.base_url)
 
-    (OTA_DIR / "manifest.txt").write_text(manifest_txt, encoding="utf-8", newline="\n")
-    (OTA_DIR / "manifest.json").write_text(manifest_json, encoding="utf-8", newline="\n")
+    txt_name = cfg.get("manifest_txt", "manifest.txt")
+    json_name = cfg.get("manifest_json", "manifest.json")
+    (OTA_DIR / txt_name).write_text(manifest_txt, encoding="utf-8", newline="\n")
+    (OTA_DIR / json_name).write_text(manifest_json, encoding="utf-8", newline="\n")
 
-    print(f"manifest {cfg['version']}: {len(files)} files")
+    print(f"{txt_name} ({cfg['version']}): {len(files)} files")
     for item in files:
         print(f"  {item['asset']:<28} {item['size']:>9} {item['sha256'][:12]}")
 

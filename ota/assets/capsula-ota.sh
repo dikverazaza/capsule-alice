@@ -87,7 +87,33 @@ append_cache_buster() {
     esac
 }
 
-MANIFEST_URL="${CAPSULA_OTA_MANIFEST_URL:-$(resolve_ota_url "$OTA_BASE_URL" "manifest.txt")}"
+detect_capsule_model() {
+    if [ -n "${CAPSULA_MODEL:-}" ]; then
+        case "$CAPSULA_MODEL" in
+            base|mini) printf '%s\n' "$CAPSULA_MODEL"; return 0 ;;
+        esac
+    fi
+    if [ -f /etc/capsula-model ]; then
+        _m=$(tr -d ' \r\n\t' < /etc/capsula-model 2>/dev/null)
+        case "$_m" in
+            base|mini) printf '%s\n' "$_m"; return 0 ;;
+        esac
+    fi
+    if [ -e /dev/led_multi_ctrl ]; then
+        printf 'base\n'
+        return 0
+    fi
+    printf 'mini\n'
+}
+
+CAPSULA_MODEL=$(detect_capsule_model)
+if [ "$CAPSULA_MODEL" = "base" ]; then
+    MANIFEST_REL="manifest-base.txt"
+else
+    MANIFEST_REL="manifest.txt"
+fi
+
+MANIFEST_URL="${CAPSULA_OTA_MANIFEST_URL:-$(resolve_ota_url "$OTA_BASE_URL" "$MANIFEST_REL")}"
 ASSET_PREFIX="${CAPSULA_OTA_ASSET_PREFIX:-$(resolve_ota_url "$OTA_BASE_URL" "assets/")}"
 ACTIVE_SOURCE=""
 
@@ -180,8 +206,10 @@ allowed_dest() {
         /usr/bin/capsula-alice-launcher.sh|\
         /usr/bin/wakewordd|\
         /usr/bin/ring_daemon|\
+        /usr/bin/capsula-led|\
         /usr/bin/capsule_onboarding|\
         /etc/init.d/S98capsula-ota|\
+        /etc/init.d/S97voice-agent.sh|\
         /etc/init.d/S50avahi-daemon|\
         /etc/init.d/S60bluetooth|\
         /etc/capsula-ota.conf)
@@ -544,6 +572,24 @@ ota_preflight() {
     return 0
 }
 
+rel_asset_from_entry() {
+    _u="$1"
+    _a="$2"
+    case "$_u" in
+        *file=ota/assets/*)
+            _tmp="${_u#*file=ota/}"
+            printf '%s\n' "${_tmp%%&*}"
+            return 0
+            ;;
+        */ota/assets/*)
+            _tmp="${_u#*/ota/}"
+            printf '%s\n' "${_tmp%%\?*}"
+            return 0
+            ;;
+    esac
+    printf 'assets/%s\n' "$_a"
+}
+
 do_check() {
     force="$1"
     [ "$ENABLED" = "1" ] || { log "OTA disabled in configuration."; return 0; }
@@ -553,14 +599,14 @@ do_check() {
     ota_preflight || return 0
 
     acquire_lock
-    # Secondary capsule waits so the primary can prove a release is good.
-    # Manual checks must not block a user in the terminal for 3 minutes.
-    if [ "$force" != "1" ] && [ ! -f /etc/alice-identity ]; then
+    # Secondary capsule waits in background daemon mode so the primary can prove a release is good.
+    # Manual checks ("capsula-ota check" / "force") must never hang for 3 minutes.
+    if [ "$force" != "1" ] && [ "${CAPSULA_OTA_DAEMON:-0}" = "1" ] && [ ! -f /etc/alice-identity ]; then
         log "Secondary capsule: canary delay 180s."
         sleep 180
     fi
     date '+%Y-%m-%d %H:%M:%S' > "$LAST_CHECK_FILE" 2>/dev/null
-    log "Backup location: $BACKUP"
+    log "Model: $CAPSULA_MODEL ($MANIFEST_REL), Backup location: $BACKUP"
 
     MANIFEST_FILE="$WORK/manifest.txt"
     ACTIVE_SOURCE=""
@@ -577,7 +623,7 @@ do_check() {
         fi
     else
         for _src in $OTA_SOURCES; do
-            _m_url=$(append_cache_buster "$(resolve_ota_url "$_src" "manifest.txt")" "$_cb_ts")
+            _m_url=$(append_cache_buster "$(resolve_ota_url "$_src" "$MANIFEST_REL")" "$_cb_ts")
             if download_to "$_m_url" "$MANIFEST_FILE"; then
                 _hdr=$(head -n 1 "$MANIFEST_FILE" 2>/dev/null | tr -d '\r')
                 if [ "$_hdr" = "V|1" ]; then
@@ -631,11 +677,12 @@ do_check() {
             fi
         fi
         staged="$WORK/$asset"
+        _rel_asset=$(rel_asset_from_entry "$url" "$asset")
         _dl_ok=0
         # Prefer the active mirror/source that gave us the manifest, then try all
         # remaining configured sources, then fall back to the manifest URL itself.
         if [ -n "${ACTIVE_SOURCE:-}" ]; then
-            _src_url=$(append_cache_buster "$(resolve_ota_url "$ACTIVE_SOURCE" "assets/$asset")" "$sha")
+            _src_url=$(append_cache_buster "$(resolve_ota_url "$ACTIVE_SOURCE" "$_rel_asset")" "$sha")
             if download_to "$_src_url" "$staged"; then
                 _dl_ok=1
             fi
@@ -643,7 +690,7 @@ do_check() {
         if [ "$_dl_ok" != "1" ]; then
             for _src in $OTA_SOURCES; do
                 [ "$_src" = "${ACTIVE_SOURCE:-}" ] && continue
-                _src_url=$(append_cache_buster "$(resolve_ota_url "$_src" "assets/$asset")" "$sha")
+                _src_url=$(append_cache_buster "$(resolve_ota_url "$_src" "$_rel_asset")" "$sha")
                 if download_to "$_src_url" "$staged"; then
                     _dl_ok=1
                     break
@@ -813,7 +860,7 @@ do_daemon() {
         # start-stop-daemon from a later init script may overwrite the PID
         # file with a duplicate that immediately exits; keep it accurate.
         printf '%s\n' "$$" > "$OTA_PID_FILE" 2>/dev/null
-        if "$self" check >>"$LOG_FILE" 2>&1; then
+        if CAPSULA_OTA_DAEMON=1 "$self" check >>"$LOG_FILE" 2>&1; then
             sleep "$OTA_INTERVAL"
         else
             log "OTA check failed; retrying in ${OTA_RETRY_INTERVAL}s."
@@ -830,6 +877,7 @@ do_status() {
     lock_pid=$(cat "$DAEMON_LOCK/pid" 2>/dev/null || printf 'none')
     printf 'daemon:    %s\n' "$daemon_pid"
     printf 'lock:      %s\n' "$lock_pid"
+    printf 'model:     %s\n' "$CAPSULA_MODEL"
     printf 'installed: %s\n' "$current_version"
     printf 'last:      %s\n' "$last_result"
     printf 'checked:   %s\n' "$last_check"

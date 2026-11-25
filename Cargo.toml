@@ -3,7 +3,11 @@ name = "capsula-hub"
 version = "0.2.10"
 edition = "2021"
 license = "MIT"
-description = "Unified Rust web control panel and local services for Yandex Capsule Mini"
+description = "Unified Rust web control panel and local services for VK Capsule Mini & Base"
+
+[features]
+default = []
+base = []
 
 [lib]
 name = "capsula_lib"

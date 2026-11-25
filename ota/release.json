@@ -1,9 +1,11 @@
 {
-  "tag": "v20261125.33",
-  "version": "20261125.33",
-  "name": "Capsule Alice OTA 20261125.33",
+  "tag": "v20261125.34",
+  "version": "20261125.34",
+  "name": "Capsule Alice OTA 20261125.34 (Mini)",
+  "manifest_txt": "manifest.txt",
+  "manifest_json": "manifest.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA release 20261125.33\n\n- Disable follow-up listening after smart home toggles, weather forecasts, music/radio playback, and timers/alarms (follow Yandex should_listen + domain rules)\n- Clean 4-digit LED formats (-10°, -1°, 20 without L) and only show weather temp when user asks about weather",
+  "body": "OTA release 20261125.34 (Mini & Base dual-model support)\n\n- Auto-detect capsule model (mini vs base) in capsula-ota and download model-specific manifest (manifest.txt / manifest-base.txt)\n- Universal PulseAudio socket discovery across /tmp/pulse-*/native and /run/pulse/native\n- Support base VK Capsule 2019 build (--features base) with capsula-led idle clock and LED-ring weather/volume indicators",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
