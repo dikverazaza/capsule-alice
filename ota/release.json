@@ -1,9 +1,9 @@
 {
-  "tag": "v20261125.32",
-  "version": "20261125.32",
-  "name": "Capsule Alice OTA 20261125.32",
+  "tag": "v20261125.33",
+  "version": "20261125.33",
+  "name": "Capsule Alice OTA 20261125.33",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA release 20261125.32\n\n- Real Yandex neural whisper TTS (<speaker is_whisper=\"true\">) & AGC close-mic whisper detector calibration\n- Smart 4-digit front LED display: outdoor weather temperature (-1°C), nightlight/timer/mute/volume overlays & ambient weather glance",
+  "body": "OTA release 20261125.33\n\n- Disable follow-up listening after smart home toggles, weather forecasts, music/radio playback, and timers/alarms (follow Yandex should_listen + domain rules)\n- Clean 4-digit LED formats (-10°, -1°, 20 without L) and only show weather temp when user asks about weather",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
