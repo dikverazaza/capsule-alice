@@ -3659,8 +3659,7 @@ struct TouchRingTracker {
 #[cfg_attr(not(feature = "base"), allow(dead_code))]
 impl TouchRingTracker {
     const CENTER: f32 = 275.0;
-    // Outer volume ring starts well outside idle noise spots (~82px around (357, 267)).
-    const RING_MIN_RADIUS: f32 = 105.0;
+    const RING_MIN_RADIUS: f32 = 55.0;
     const MAX_FRAME_JUMP: f32 = 160.0;
     const STEP_RAD: f32 = 0.42;
 
@@ -3786,7 +3785,6 @@ async fn spawn_touch_monitor(_wake_tx: mpsc::Sender<()>) {
 
         let mut buf = [0u8; 24];
         let mut tracker = TouchRingTracker::default();
-        let mut first_slot_done = false;
         while file.read_exact(&mut buf).await.is_ok() {
             let ev_type = u16::from_le_bytes([buf[16], buf[17]]);
             let ev_code = u16::from_le_bytes([buf[18], buf[19]]);
@@ -3796,18 +3794,15 @@ async fn spawn_touch_monitor(_wake_tx: mpsc::Sender<()>) {
                 (1, 330) => {
                     if ev_val == 1 {
                         tracker.begin_touch();
-                        first_slot_done = false;
                     } else if ev_val == 0 {
                         let _ = tracker.end_touch();
-                        first_slot_done = false;
                     }
                 }
-                (3, 53) if !first_slot_done => tracker.push_x(ev_val),
-                (3, 54) if !first_slot_done => tracker.push_y(ev_val),
-                // Type-A multitouch: SYN_MT_REPORT ends the first finger slot in this frame.
-                (0, 2) => first_slot_done = true,
-                (0, 0) => {
-                    first_slot_done = false;
+                (3, 53) => tracker.push_x(ev_val),
+                (3, 54) => tracker.push_y(ev_val),
+                // hy46xx_ts can emit SYN_MT_REPORT (0,2) with or without SYN_REPORT (0,0);
+                // frame_dirty inside commit_point prevents double-processing the same point.
+                (0, 0) | (0, 2) => {
                     let steps = tracker.commit_point();
                     if steps != 0 {
                         *LAST_VOLUME_TOUCH.lock().unwrap() = Some(Instant::now());

@@ -1,7 +1,7 @@
 {
-  "tag": "v20261125.36",
-  "version": "20261125.36",
-  "name": "Capsule Alice OTA 20261125.36 (Mini)",
+  "tag": "v20261125.37",
+  "version": "20261125.37",
+  "name": "Capsule Alice OTA 20261125.37 (Mini)",
   "manifest_txt": "manifest.txt",
   "manifest_json": "manifest.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
