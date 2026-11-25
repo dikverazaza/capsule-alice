@@ -1,11 +1,11 @@
 {
-  "tag": "v20261125.34",
-  "version": "20261125.34",
-  "name": "Capsule Alice OTA 20261125.34 (Base 2019)",
+  "tag": "v20261125.35",
+  "version": "20261125.35",
+  "name": "Capsule Alice OTA 20261125.35 (Base 2019)",
   "manifest_txt": "manifest-base.txt",
   "manifest_json": "manifest-base.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA release 20261125.34 for Base VK Capsule (2019)\n\n- Native Rust Alice build (--features base) with /dev/input/event0 capacitive tap & rotary volume gesture + /dev/input/event1 mic switch\n- ryysel/capsula-led clock displayed only in idle silence, yielding to voice/music/mute/nightlight/volume/weather ring states\n- Auto-detects base model in capsula-ota via manifest-base.txt",
+  "body": "OTA release 20261125.35 for Base VK Capsule (2019)\n\n- Disable top-panel tap wake/interrupt on Base (rotary volume swipe only)\n- Filter Type-A multitouch / coordinate jump noise on hy46xx_ts\n- Calibrate Base speex mic volume to 100% (65536) so VAD ends commands cleanly after 1s silence",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",

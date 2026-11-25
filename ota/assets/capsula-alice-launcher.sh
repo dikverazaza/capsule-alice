@@ -73,9 +73,14 @@ case "$_vol" in
     ''|*[!0-9]*) ;;
     *) [ "$_vol" -gt 20 ] && pactl set-sink-volume master 20% 2>/dev/null ;;
 esac
-# speex mic at 100% required shouting; 250% saturated the noise floor. 150% is the balance.
+# speex mic at 100% required shouting on Mini; 250% saturated the noise floor. 150% is the balance.
+# Base Capsule (rk3308-vad) is far hotter (~227 RMS at 100%, ~740 RMS at 150%), so keep Base at 100%.
+_speex_vol="150%"
+if [ -e /dev/led_multi_ctrl ] || [ "$(cat /etc/capsula-model 2>/dev/null)" = "base" ]; then
+    _speex_vol="100%"
+fi
 pactl set-source-mute speex 0 2>/dev/null
-pactl set-source-volume speex 150% 2>/dev/null
+pactl set-source-volume speex "$_speex_vol" 2>/dev/null
 
 # Ensure credentials exist in /data/capsula-yandex/credentials.json
 if [ ! -f /data/capsula-yandex/credentials.json ] && [ -f /etc/alice/yandex_credentials.json ]; then

@@ -27,17 +27,27 @@
 #define RING_FIFO "/tmp/ring.fifo"
 #define TRIGGER_FILE "/tmp/wakeword.trigger"
 #define ALICE_BUSY_FILE "/tmp/alice_busy"
+#define MUSIC_PLAYING_FILE "/tmp/alice_music_playing"
 // Скалярный порог не разделяет «паук» 0.449 и тихий «Алиса» 0.375–0.431.
 // Решение по форме пика: длительность, число устойчивых кадров и масса огибающей.
-#define ACTIVATION_THRESHOLD 0.420f  // Отсечка смеха (0.400) и шума (0.25-0.34); реальная «Алиса» дает 0.42-0.58
-#define SUSTAINED_FLOOR 0.270f       // Выше гласных разговорного шума и фонового смеха
-#define NOISE_FLOOR 0.140f           // База для оценки массы огибающей
-#define PREAMP_GAIN 4.5f             // 4.5x в wakewordd * 1.5x PulseAudio = 6.75x (без клиппинга и искажений)
+// Обычный режим (в комнате без собственной музыки): уверенный отклик без крика.
+#define ACTIVATION_THRESHOLD 0.365f
+#define SUSTAINED_FLOOR 0.235f
+#define NOISE_FLOOR 0.140f
+// Пороги во время собственной музыки/радио, чтобы вокал трека не будил Алису.
+#define MUSIC_ACTIVATION_THRESHOLD 0.465f
+#define MUSIC_SUSTAINED_FLOOR 0.285f
+#define PREAMP_GAIN_MINI 4.5f        // 4.5x в wakewordd * 1.5x PulseAudio = 6.75x
+#define PREAMP_GAIN_BASE 5.2f        // 5.2x при 100% speex на Base (~227 RMS, без клиппинга)
 #define HISTORY_FRAMES 20            // 200 мс, 10 мс/шаг
 #define MIN_BATCH_STEPS 3            // 3 из 6 шагов в батче 60 мс
-#define MIN_SUSTAINED_FRAMES 6       // 6 кадров (60 мс) в окне 200 мс
-#define MIN_NET_MASS 1.40f           // Площадь огибающей над шумом
+#define MIN_SUSTAINED_FRAMES 5       // 5 кадров (50 мс) в окне 200 мс
+#define MUSIC_MIN_SUSTAINED_FRAMES 7
+#define MIN_NET_MASS 1.25f           // Площадь огибающей над шумом
+#define MUSIC_MIN_NET_MASS 1.85f
 #define TRIGGER_COOLDOWN_SEC 2
+
+static float g_preamp_gain = PREAMP_GAIN_MINI;
 
 static std::string get_parec_cmd() {
     glob_t glob_res;
@@ -45,6 +55,12 @@ static std::string get_parec_cmd() {
         std::string sock = glob_res.gl_pathv[0];
         globfree(&glob_res);
         return "PULSE_SERVER=unix:" + sock + " parec --device=speex --rate=16000 --channels=1 --format=s16le --latency-msec=20";
+    }
+    if (access("/run/pulse/native", F_OK) == 0) {
+        return "PULSE_SERVER=unix:/run/pulse/native parec --device=speex --rate=16000 --channels=1 --format=s16le --latency-msec=20";
+    }
+    if (access("/var/run/pulse/native", F_OK) == 0) {
+        return "PULSE_SERVER=unix:/var/run/pulse/native parec --device=speex --rate=16000 --channels=1 --format=s16le --latency-msec=20";
     }
     return "parec --device=speex --rate=16000 --channels=1 --format=s16le --latency-msec=20";
 }
@@ -173,8 +189,8 @@ void compute_log_mel(const int16_t *samples, float *out_mel) {
     float imag[FFT_SIZE];
     float prev = 0.0f;
     for (int i = 0; i < FRAME_SIZE; i++) {
-        // Digital preamp gain 7.0x with saturation for Capsule Mini mic stream
-        float cur = (float)samples[i] * PREAMP_GAIN;
+        // Digital preamp gain with saturation
+        float cur = (float)samples[i] * g_preamp_gain;
         if (cur > 32767.0f) cur = 32767.0f;
         else if (cur < -32768.0f) cur = -32768.0f;
 
@@ -246,11 +262,15 @@ int main(int argc, char **argv) {
         }
     }
 
-    printf("[wakewordd] Запуск оффлайн-детектора Алисы (TFLite Micro)...\n");
+    bool is_base_model = (access("/dev/led_multi_ctrl", F_OK) == 0);
+    g_preamp_gain = is_base_model ? PREAMP_GAIN_BASE : PREAMP_GAIN_MINI;
+
+    printf("[wakewordd] Запуск оффлайн-детектора Алисы (TFLite Micro, модель: %s, preamp: %.1fx)...\n",
+           is_base_model ? "base" : "mini", g_preamp_gain);
     printf("[wakewordd] Загрузка модели из: %s\n", model_path);
-    printf("[wakewordd] Порог: %.3f, пол: %.3f, шум: %.3f, история: %d кадра, "
+    printf("[wakewordd] Порог: %.3f (музыка %.3f), пол: %.3f, шум: %.3f, история: %d кадра, "
            "батч: %d/%d, устойчиво: %d, масса: %.2f, cooldown: %d c\n",
-           ACTIVATION_THRESHOLD, SUSTAINED_FLOOR, NOISE_FLOOR, HISTORY_FRAMES,
+           ACTIVATION_THRESHOLD, MUSIC_ACTIVATION_THRESHOLD, SUSTAINED_FLOOR, NOISE_FLOOR, HISTORY_FRAMES,
            MIN_BATCH_STEPS, BATCH_FRAMES, MIN_SUSTAINED_FRAMES,
            MIN_NET_MASS, TRIGGER_COOLDOWN_SEC);
     fflush(stdout);
@@ -373,13 +393,19 @@ int main(int argc, char **argv) {
                     float *l_data = logits->data.f;
                     // Softmax over the two class logits for every 10 ms step.
                     // A burst consonant gives 1-2 high steps; "Алиса" gives a long packet.
+                    bool music_playing = (access(MUSIC_PLAYING_FILE, F_OK) == 0);
+                    float active_thresh = music_playing ? MUSIC_ACTIVATION_THRESHOLD : ACTIVATION_THRESHOLD;
+                    float sustained_floor = music_playing ? MUSIC_SUSTAINED_FLOOR : SUSTAINED_FLOOR;
+                    int req_sustained = music_playing ? MUSIC_MIN_SUSTAINED_FRAMES : MIN_SUSTAINED_FRAMES;
+                    float req_mass = music_playing ? MUSIC_MIN_NET_MASS : MIN_NET_MASS;
+
                     int batch_hits = 0;
                     for (int step = 0; step < BATCH_FRAMES; step++) {
                         float f_logit = l_data[step * 2 + 0];
                         float a_logit = l_data[step * 2 + 1];
                         float max_l = f_logit > a_logit ? f_logit : a_logit;
                         float p_alisa = expf(a_logit - max_l) / (expf(f_logit - max_l) + expf(a_logit - max_l));
-                        if (p_alisa >= SUSTAINED_FLOOR) batch_hits++;
+                        if (p_alisa >= sustained_floor) batch_hits++;
                         g_prob_history[g_hist_head] = p_alisa;
                         g_hist_head = (g_hist_head + 1) % HISTORY_FRAMES;
                     }
@@ -390,7 +416,7 @@ int main(int argc, char **argv) {
                     for (int i = 0; i < HISTORY_FRAMES; i++) {
                         float p = g_prob_history[i];
                         if (p > window_peak) window_peak = p;
-                        if (p >= SUSTAINED_FLOOR) sustained_frames++;
+                        if (p >= sustained_floor) sustained_frames++;
                         if (p > NOISE_FLOOR) net_mass += (p - NOISE_FLOOR);
                     }
 
@@ -408,20 +434,20 @@ int main(int argc, char **argv) {
 
                     // Near-miss diagnostics: lets us tune sensitivity without
                     // lowering the threshold blindly and waking on random words.
-                    if (window_peak < ACTIVATION_THRESHOLD &&
+                    if (window_peak < active_thresh &&
                         window_peak >= 0.20f && now - last_miss_log >= 2) {
                         last_miss_log = now;
-                        printf("[wakewordd] Почти: пик %.3f, батч %d/%d, устойчиво %d/%d, масса %.2f (порог %.3f)\n",
+                        printf("[wakewordd] Почти: пик %.3f, батч %d/%d, устойчиво %d/%d, масса %.2f (порог %.3f%s)\n",
                                window_peak, batch_hits, BATCH_FRAMES,
                                sustained_frames, HISTORY_FRAMES, net_mass,
-                               ACTIVATION_THRESHOLD);
+                               active_thresh, music_playing ? ", музыка" : "");
                         fflush(stdout);
                     }
 
-                    if (window_peak >= ACTIVATION_THRESHOLD &&
+                    if (window_peak >= active_thresh &&
                         batch_hits >= MIN_BATCH_STEPS &&
-                        sustained_frames >= MIN_SUSTAINED_FRAMES &&
-                        net_mass >= MIN_NET_MASS &&
+                        sustained_frames >= req_sustained &&
+                        net_mass >= req_mass &&
                         (now - last_trigger_time >= TRIGGER_COOLDOWN_SEC)) {
                         last_trigger_time = now;
                         printf("\n[wakewordd] >>> АЛИСА ОБНАРУЖЕНА! (score: %.3f, батч: %d/%d, "

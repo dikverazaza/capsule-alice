@@ -814,9 +814,11 @@ int main(int argc, char **argv) {
                         current_ring_state = ring_fallback_state();
                         step = 0;
                         state_since = now;
+#ifndef BASE_CAPSULE
                         if (current_ring_state == RING_OFF) {
                             clear_ring();
                         }
+#endif
                     }
                     publish_night_state();
                     last_state_publish = now;
@@ -843,9 +845,11 @@ int main(int argc, char **argv) {
                 current_ring_state = ring_fallback_state();
                 step = 0;
                 state_since = now;
+#ifndef BASE_CAPSULE
                 if (current_ring_state == RING_OFF) {
                     clear_ring();
                 }
+#endif
             }
         }
 

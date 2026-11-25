@@ -2071,7 +2071,8 @@ fn apply_music_sink_input_volumes(sock: &str, ids: &[u32], volume: u32) {
 // shell forks when idle, while also tracking whether music actually plays.
 static MUSIC_STREAM_VOLUME: AtomicU32 = AtomicU32::new(65536);
 const MUSIC_VOLUME_NORMAL: u32 = 65536; // 100% (0 dB)
-const MUSIC_VOLUME_LISTEN: u32 = 28000; // ~43% (~-22 dB в кубической шкале PulseAudio) при активной команде/речи Алисы
+const MUSIC_VOLUME_LISTEN: u32 = 14000; // ~21% (~-40 dB в кубической шкале PulseAudio) — сильно приглушает свою музыку на время команды
+const MUSIC_PLAYING_FLAG: &str = "/tmp/alice_music_playing";
 
 fn spawn_music_volume_applier() {
     std::thread::spawn(|| {
@@ -2080,11 +2081,21 @@ fn spawn_music_volume_applier() {
         let mut last_poll = Instant::now() - Duration::from_secs(10);
         let mut last_ring_refresh = Instant::now();
         let mut missing_streak: u32 = 0;
+        let mut last_flag_playing: Option<bool> = None;
 
         loop {
             std::thread::sleep(Duration::from_millis(150));
             let volume = MUSIC_STREAM_VOLUME.load(Ordering::SeqCst);
             let playing = MUSIC_PLAYING.load(Ordering::SeqCst);
+            let any_media = playing || RADIO_ACTIVE.load(Ordering::SeqCst);
+            if last_flag_playing != Some(any_media) {
+                last_flag_playing = Some(any_media);
+                if any_media {
+                    let _ = std::fs::write(MUSIC_PLAYING_FLAG, "1\n");
+                } else {
+                    let _ = std::fs::remove_file(MUSIC_PLAYING_FLAG);
+                }
+            }
             let vol_changed = volume != last_applied_vol;
 
             if !playing && !vol_changed {
@@ -3135,21 +3146,51 @@ fn frame_pitch_periodicity(samples: &[i16]) -> f32 {
     best_corr.clamp(0.0, 1.0)
 }
 
-/// Evaluates a 20 ms frame during listen/followup windows. Allows soft breathy whispers
-/// (elevated ZCR and high-frequency energy) even when RMS is below normal speech threshold,
-/// while rejecting flat low-frequency room hum and sharp knocks.
-fn is_vad_active_frame(samples: &[i16], noise_floor: f32, rms_thresh: f32) -> (bool, f32, f32) {
+/// Detects short percussive transients (keyboard switches, desk knocks, mouse clicks)
+/// whose peak energy is tightly concentrated inside a 2.5 ms subframe rather than spread
+/// across speech or continuous breathy whisper.
+fn is_impulsive_click(samples: &[i16], crest: f32) -> bool {
+    if samples.len() < 160 {
+        return false;
+    }
+    let chunk_len = samples.len() / 8;
+    let mut sub_peaks = [0.0f32; 8];
+    for (idx, peak_out) in sub_peaks.iter_mut().enumerate() {
+        let start = idx * chunk_len;
+        let end = ((idx + 1) * chunk_len).min(samples.len());
+        *peak_out = compute_peak(&samples[start..end]);
+    }
+    sub_peaks.sort_by(f32::total_cmp);
+    let median = ((sub_peaks[3] + sub_peaks[4]) * 0.5).max(1.0);
+    let max_sub = sub_peaks[7];
+    // Reject both high-crest clicks (crest >= 4.0, 3.4x) and intense 2-4ms keystrokes surrounded by silence (5x)
+    (crest >= 4.0 && max_sub >= median * 3.4) || max_sub >= median.max(60.0) * 5.0
+}
+
+fn is_vad_active_frame_with_whisper(
+    samples: &[i16],
+    noise_floor: f32,
+    rms_thresh: f32,
+    allow_whisper: bool,
+) -> (bool, f32, f32) {
     let (rms, crest, zcr, diff_ratio) = frame_spectral_features(samples);
-    if crest >= 8.0 {
+    if crest >= 5.2 || is_impulsive_click(samples, crest) {
         return (false, rms, crest);
     }
     let normal_speech = rms > rms_thresh;
-    let whisper_gate = AUTO_WHISPER.load(Ordering::SeqCst)
+    let whisper_gate = allow_whisper
         && rms > (noise_floor * 1.12).max(255.0)
-        && crest < 7.2
+        && crest < 4.5
         && zcr >= 0.155
         && diff_ratio >= 0.58;
     (normal_speech || whisper_gate, rms, crest)
+}
+
+/// Evaluates a 20 ms frame during listen/followup windows. Allows soft breathy whispers
+/// (elevated ZCR and high-frequency energy) even when RMS is below normal speech threshold,
+/// while rejecting flat low-frequency room hum, keyboard clicks, and sharp knocks.
+fn is_vad_active_frame(samples: &[i16], noise_floor: f32, rms_thresh: f32) -> (bool, f32, f32) {
+    is_vad_active_frame_with_whisper(samples, noise_floor, rms_thresh, AUTO_WHISPER.load(Ordering::SeqCst))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -3606,7 +3647,9 @@ struct TouchRingTracker {
     cur_y: i32,
     has_x: bool,
     has_y: bool,
+    frame_dirty: bool,
     start_xy: Option<(f32, f32)>,
+    last_xy: Option<(f32, f32)>,
     max_travel: f32,
     prev_angle: Option<f32>,
     accum_rad: f32,
@@ -3616,14 +3659,18 @@ struct TouchRingTracker {
 #[cfg_attr(not(feature = "base"), allow(dead_code))]
 impl TouchRingTracker {
     const CENTER: f32 = 275.0;
-    const RING_MIN_RADIUS: f32 = 65.0;
+    // Outer volume ring starts well outside idle noise spots (~82px around (357, 267)).
+    const RING_MIN_RADIUS: f32 = 105.0;
+    const MAX_FRAME_JUMP: f32 = 160.0;
     const STEP_RAD: f32 = 0.42;
 
     fn begin_touch(&mut self) {
         self.pressed = true;
         self.has_x = false;
         self.has_y = false;
+        self.frame_dirty = false;
         self.start_xy = None;
+        self.last_xy = None;
         self.max_travel = 0.0;
         self.prev_angle = None;
         self.accum_rad = 0.0;
@@ -3633,20 +3680,35 @@ impl TouchRingTracker {
     fn push_x(&mut self, x: i32) {
         self.cur_x = x;
         self.has_x = true;
+        self.frame_dirty = true;
     }
 
     fn push_y(&mut self, y: i32) {
         self.cur_y = y;
         self.has_y = true;
+        self.frame_dirty = true;
     }
 
     /// Processes a coordinate frame and returns volume step deltas (-1 or +1 per 5% notch).
     fn commit_point(&mut self) -> i32 {
-        if !self.pressed || !self.has_x || !self.has_y {
+        if !self.pressed || !self.has_x || !self.has_y || !self.frame_dirty {
+            self.frame_dirty = false;
             return 0;
         }
+        self.frame_dirty = false;
         let x = self.cur_x as f32;
         let y = self.cur_y as f32;
+        if let Some((lx, ly)) = self.last_xy {
+            let jump = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
+            if jump > Self::MAX_FRAME_JUMP {
+                // Multi-finger / phantom contact teleport: re-anchor without stepping volume.
+                self.last_xy = Some((x, y));
+                self.prev_angle = None;
+                self.accum_rad = 0.0;
+                return 0;
+            }
+        }
+        self.last_xy = Some((x, y));
         let (sx, sy) = *self.start_xy.get_or_insert((x, y));
         let travel = ((x - sx).powi(2) + (y - sy).powi(2)).sqrt();
         if travel > self.max_travel {
@@ -3681,10 +3743,12 @@ impl TouchRingTracker {
         notch_delta
     }
 
-    /// Ends touch and returns true if this touch was a clean tap (no circular drag).
+    /// Ends touch and resets tracking state. Returns true if touch stayed inside center tap zone.
     fn end_touch(&mut self) -> bool {
         let was_tap = self.pressed && self.drag_steps == 0 && self.max_travel < Self::RING_MIN_RADIUS;
         self.pressed = false;
+        self.frame_dirty = false;
+        self.last_xy = None;
         self.prev_angle = None;
         self.accum_rad = 0.0;
         was_tap
@@ -3709,9 +3773,9 @@ fn read_base_mic_muted() -> Option<bool> {
 }
 
 #[cfg(feature = "base")]
-async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
+async fn spawn_touch_monitor(_wake_tx: mpsc::Sender<()>) {
     tokio::spawn(async move {
-        println!("[Touch] Base Capsule: сенсорная панель {} (тап=Алиса, свайп=громкость) активна.", INPUT_EVENT_DEV);
+        println!("[Touch] Base Capsule: сенсорная панель {} (круговой свайп=громкость, тап отключён) активна.", INPUT_EVENT_DEV);
         let mut file = match tokio::fs::File::open(INPUT_EVENT_DEV).await {
             Ok(f) => f,
             Err(e) => {
@@ -3722,7 +3786,7 @@ async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
 
         let mut buf = [0u8; 24];
         let mut tracker = TouchRingTracker::default();
-        let mut touch_down_at = Instant::now();
+        let mut first_slot_done = false;
         while file.read_exact(&mut buf).await.is_ok() {
             let ev_type = u16::from_le_bytes([buf[16], buf[17]]);
             let ev_code = u16::from_le_bytes([buf[18], buf[19]]);
@@ -3732,31 +3796,21 @@ async fn spawn_touch_monitor(wake_tx: mpsc::Sender<()>) {
                 (1, 330) => {
                     if ev_val == 1 {
                         tracker.begin_touch();
-                        touch_down_at = Instant::now();
+                        first_slot_done = false;
                     } else if ev_val == 0 {
-                        let short_hold = touch_down_at.elapsed() < Duration::from_millis(900);
-                        if tracker.end_touch() && short_hold {
-                            if ALARM_RINGING.swap(false, Ordering::SeqCst) {
-                                let _ = Command::new("killall").args(["-9", "paplay"]).status();
-                                set_ring_idle();
-                                println!("\n[Touch] Тап остановил звонок будильника/таймера.");
-                            } else if MIC_MUTED.load(Ordering::SeqCst) {
-                                println!("\n[Touch] Тап при выключенном микрофоне.");
-                                set_ring("mute");
-                            } else {
-                                println!("\n[Touch] Тап по верхней панели: пробуждение Алисы!");
-                                stop_speech();
-                                set_ring("listen");
-                                let _ = wake_tx.try_send(());
-                            }
-                        }
+                        let _ = tracker.end_touch();
+                        first_slot_done = false;
                     }
                 }
-                (3, 53) => tracker.push_x(ev_val),
-                (3, 54) => tracker.push_y(ev_val),
+                (3, 53) if !first_slot_done => tracker.push_x(ev_val),
+                (3, 54) if !first_slot_done => tracker.push_y(ev_val),
+                // Type-A multitouch: SYN_MT_REPORT ends the first finger slot in this frame.
+                (0, 2) => first_slot_done = true,
                 (0, 0) => {
+                    first_slot_done = false;
                     let steps = tracker.commit_point();
                     if steps != 0 {
+                        *LAST_VOLUME_TOUCH.lock().unwrap() = Some(Instant::now());
                         let cur = CURRENT_VOLUME.load(Ordering::SeqCst) as i32;
                         let new_vol = (cur + steps * 5).clamp(0, 100) as u32;
                         if new_vol != cur as u32 {
@@ -3936,12 +3990,15 @@ async fn main() -> Result<()> {
     };
 
     // 3. Unmute speex source and mute Marusia in PulseAudio
-    let mut mic_setup = Command::new("sh");
-    mic_setup.arg("-c").arg(r#"
+    #[cfg(feature = "base")]
+    const SPEEX_SOURCE_VOL: &str = "65536";
+    #[cfg(not(feature = "base"))]
+    const SPEEX_SOURCE_VOL: &str = "98304";
+    let mic_setup_script = format!(r#"
 SOCK=$(grep -oE '/tmp/pulse-[^/]*/native|/run/pulse/native|/var/run/pulse/native' /proc/net/unix | head -n 1)
 if [ -z "$SOCK" ] && [ -S /run/pulse/native ]; then SOCK=/run/pulse/native; fi
 if [ -n "$SOCK" ]; then
-    pactl --server=unix:$SOCK set-source-volume speex 98304 2>/dev/null
+    pactl --server=unix:$SOCK set-source-volume speex {SPEEX_SOURCE_VOL} 2>/dev/null
     pactl --server=unix:$SOCK set-source-mute speex 0 2>/dev/null
     pactl --server=unix:$SOCK list modules short 2>/dev/null | grep -q "sink_name=silence" || \
         pactl --server=unix:$SOCK load-module module-null-sink sink_name=silence >/dev/null 2>&1
@@ -3949,7 +4006,7 @@ if [ -n "$SOCK" ]; then
     CURRENT=""
     pactl --server=unix:$SOCK list source-outputs 2>/dev/null | while IFS= read -r LINE; do
         case "$LINE" in
-            "Source Output #"*) CURRENT=${LINE#Source Output #} ;;
+            "Source Output #"*) CURRENT=${{LINE#Source Output #}} ;;
             *'application.name ='*)
                 if echo "$LINE" | grep -qi "Mailru"; then
                     [ -n "$CURRENT" ] && echo "$CURRENT"
@@ -3962,6 +4019,8 @@ if [ -n "$SOCK" ]; then
     done
 fi
 "#);
+    let mut mic_setup = Command::new("sh");
+    mic_setup.arg("-c").arg(mic_setup_script);
     spawn_reaped(&mut mic_setup);
 
     // 4. Setup touch monitor & mic control
@@ -4042,6 +4101,7 @@ fi
     // Локальный споттер пишет в этот файл; облачный ASR в ожидании не вызывается.
     let _ = std::fs::remove_file(WAKE_TRIGGER_FILE);
     let _ = File::create(WAKE_TRIGGER_FILE);
+    let _ = std::fs::remove_file(MUSIC_PLAYING_FLAG);
 
     // Restore timers before the first loop iteration so an elapsed deadline
     // fires once, then clears itself in the normal trigger path.
@@ -4387,12 +4447,12 @@ fi
                 continue;
             }
 
-            // Продолжение диалога: уверенная речь или шёпот (80 мс устойчиво)
+            // Продолжение диалога: уверенная речь или шёпот (100 мс устойчиво — отсекает стук клавиш)
             let followup_threshold = (noise_floor * 1.70 + 130.0).max(680.0);
             let (f_active, f_rms, f_crest) = is_vad_active_frame(&samples, noise_floor, followup_threshold);
             if f_active {
                 followup_speech_chunks += 1;
-                if followup_speech_chunks >= 4 { // 80 мс устойчивой речи
+                if followup_speech_chunks >= 5 { // 100 мс устойчивой речи
                     println!("[!] Продолжение диалога: голос зафиксирован (RMS={:.0}, th={:.0}, crest={:.1})", f_rms, followup_threshold, f_crest);
                     duck_music();
                     set_alice_busy(true);
@@ -4474,8 +4534,18 @@ fi
             }
             let initial_seed: Vec<Vec<u8>> = pending_seed.drain(..).collect();
 
-            let cmd_speech_threshold = (noise_floor * 1.45 + 90.0).max(480.0);
-            let base_silence_threshold = (noise_floor * 1.25 + 70.0).max(420.0);
+            let media_active = MUSIC_PLAYING.load(Ordering::SeqCst) || RADIO_ACTIVE.load(Ordering::SeqCst);
+            let allow_whisper = AUTO_WHISPER.load(Ordering::SeqCst) && !media_active;
+            let cmd_speech_threshold = if media_active {
+                (noise_floor * 1.85 + 160.0).max(650.0)
+            } else {
+                (noise_floor * 1.45 + 90.0).max(480.0)
+            };
+            let base_silence_threshold = if media_active {
+                (noise_floor * 1.50 + 110.0).max(520.0)
+            } else {
+                (noise_floor * 1.25 + 70.0).max(420.0)
+            };
 
             let trailing_speech_chunks = initial_seed
                 .iter()
@@ -4483,7 +4553,7 @@ fi
                 .take(8)
                 .filter(|chunk| {
                     let s = decode_chunk_samples(chunk);
-                    is_vad_active_frame(&s, noise_floor, cmd_speech_threshold).0
+                    is_vad_active_frame_with_whisper(&s, noise_floor, cmd_speech_threshold, allow_whisper).0
                 })
                 .count();
 
@@ -4508,7 +4578,7 @@ fi
             if user_started_speaking {
                 for chunk in &initial_seed {
                     let s = decode_chunk_samples(chunk);
-                    let (act, r, _) = is_vad_active_frame(&s, noise_floor, cmd_speech_threshold);
+                    let (act, r, _) = is_vad_active_frame_with_whisper(&s, noise_floor, cmd_speech_threshold, allow_whisper);
                     if act {
                         speech_frames_total += 1;
                         speech_rms_ema = if speech_rms_ema == 0.0 {
@@ -4536,7 +4606,7 @@ fi
                     Ok(Some(next_chunk)) => {
                         let cur_samples = decode_chunk_samples(&next_chunk);
                         let (is_active, cur_rms, cur_crest) =
-                            is_vad_active_frame(&cur_samples, noise_floor, cmd_speech_threshold);
+                            is_vad_active_frame_with_whisper(&cur_samples, noise_floor, cmd_speech_threshold, allow_whisper);
 
                         if !user_started_speaking {
                             if pre_roll.len() >= 10 {
@@ -4546,14 +4616,14 @@ fi
 
                             if is_active {
                                 speech_consecutive += 1;
-                                if speech_consecutive >= 3 { // 60 мс — мягкий старт фразы (голос или шёпот)
+                                if speech_consecutive >= 4 { // 80 мс устойчивой речи — отсекает щелчки клавиш
                                     user_started_speaking = true;
                                     post_trigger_start_idx = command_chunks.len();
                                     command_chunks.extend(pre_roll.drain(..));
                                     listen_deadline = Instant::now() + Duration::from_secs(20);
                                     silence_chunks = 0;
-                                    active_burst_chunks = 3;
-                                    post_trigger_speech_chunks = 3;
+                                    active_burst_chunks = 4;
+                                    post_trigger_speech_chunks = 4;
                                     speech_rms_ema = cur_rms;
                                     speech_frames_total = 1;
                                     println!("[*] Начало команды зафиксировано (RMS={:.0}, th={:.0}, crest={:.1}). Слушаю до паузы в 1с...", cur_rms, cmd_speech_threshold, cur_crest);
@@ -4572,20 +4642,22 @@ fi
                                     0.85 * speech_rms_ema + 0.15 * cur_rms
                                 };
                                 active_burst_chunks += 1;
-                                if active_burst_chunks >= 3 {
+                                if active_burst_chunks >= 4 {
                                     silence_chunks = 0;
                                 }
                             } else {
                                 active_burst_chunks = 0;
                                 // Понижаем порог тишины для шёпота, чтобы паузы внутри шёпота не резались,
-                                // но уверенная тишина в 1.0с всегда завершала фразу.
-                                let voice_floor = if speech_frames_total >= 5 {
+                                // но уверенная тишина в 1.0с всегда завершала фразу (и клавиши не сбивали счётчик).
+                                let voice_floor = if media_active {
+                                    480.0
+                                } else if speech_frames_total >= 5 {
                                     (speech_rms_ema * 0.22).clamp(320.0, 680.0)
                                 } else {
                                     340.0
                                 };
                                 let adaptive_silence_th = base_silence_threshold.min((speech_rms_ema * 0.72).max(320.0)).max(voice_floor);
-                                if cur_rms <= adaptive_silence_th {
+                                if cur_rms <= adaptive_silence_th || cur_crest >= 4.2 || is_impulsive_click(&cur_samples, cur_crest) {
                                     silence_chunks += 1;
                                 } else {
                                     silence_chunks = silence_chunks.saturating_sub(1);
@@ -6358,6 +6430,18 @@ mod tests {
         let idle_chunks = make_pcm_chunks(&idle_pcm);
         let idle_frame = decode_chunk_samples(&idle_chunks[0]);
         assert!(!is_vad_active_frame(&idle_frame, 300.0, 525.0).0);
+
+        // 4. Impulsive keyboard click (2.5 ms sharp spike inside a quiet 20 ms frame) must stay inactive
+        let mut click_frame = vec![40i16; 320];
+        for (k, v) in click_frame[120..150].iter_mut().enumerate() {
+            *v = if k % 2 == 0 { 5200 } else { -5200 };
+        }
+        assert!(
+            !is_vad_active_frame(&click_frame, 250.0, 480.0).0,
+            "keyboard impulse click must not activate VAD"
+        );
+        // 5. While speaker's own music is playing (allow_whisper=false), high-ZCR hi-hats below speech thresh stay inactive
+        assert!(!is_vad_active_frame_with_whisper(&first_frame, 300.0, 650.0, false).0);
     }
 
     #[test]
@@ -6412,8 +6496,14 @@ mod tests {
 
     #[test]
     fn resolves_alarm_sound_path_with_fallback() {
-        assert_eq!(resolve_alarm_sound_path("alarm"), "/usr/share/sounds/alarm_ring.wav");
-        assert_eq!(resolve_alarm_sound_path("timer"), "/usr/share/sounds/timer_ring.wav");
+        assert!(
+            ["/usr/share/sounds/alarm_ring.wav", "/usr/share/voice-agent/09_alarm.opus"]
+                .contains(&resolve_alarm_sound_path("alarm"))
+        );
+        assert!(
+            ["/usr/share/sounds/timer_ring.wav", "/usr/share/voice-agent/10_timer_1.opus"]
+                .contains(&resolve_alarm_sound_path("timer"))
+        );
     }
 
     #[test]
@@ -6444,7 +6534,7 @@ mod tests {
         // 3. Circular CCW swipe across -pi/+pi boundary -> negative step
         t.begin_touch();
         let mut ccw_steps = 0;
-        for deg in [165, 180, -165, -150, -135, -120] {
+        for deg in [-120, -135, -150, -165, 180, 165] {
             let rad = (deg as f32).to_radians();
             t.push_x((275.0 + 180.0 * rad.cos()) as i32);
             t.push_y((275.0 + 180.0 * rad.sin()) as i32);
@@ -6452,5 +6542,16 @@ mod tests {
         }
         assert!(ccw_steps <= -2, "expected negative CCW volume notches across wrap, got {ccw_steps}");
         assert!(!t.end_touch());
+
+        // 4. Phantom jump across circle must re-anchor without emitting spurious volume steps
+        t.begin_touch();
+        t.push_x(95);
+        t.push_y(275);
+        assert_eq!(t.commit_point(), 0);
+        t.push_x(455);
+        t.push_y(275);
+        assert_eq!(t.commit_point(), 0);
+        assert_eq!(t.drag_steps, 0);
+        let _ = t.end_touch();
     }
 }

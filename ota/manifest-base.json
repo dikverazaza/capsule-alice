@@ -1,6 +1,6 @@
 {
-  "version": "20261125.34",
-  "tag": "v20261125.34",
+  "version": "20261125.35",
+  "tag": "v20261125.35",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -46,16 +46,16 @@
       "dest": "/usr/bin/capsula-alice",
       "asset": "base-capsula-alice",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-alice&branch=main",
-      "sha256": "a1c1fae5599e106bca1295552af63d902ec44100dcd43c3efaae9298e9ee43be",
-      "size": 2349480,
+      "sha256": "ba16ec56e2abf433202edda133956ad1049e13df31fd8370cee5dba9a4413659",
+      "size": 2349800,
       "mode": "755"
     },
     {
       "dest": "/usr/bin/ring_daemon",
       "asset": "base-ring_daemon",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/ring_daemon&branch=main",
-      "sha256": "773c54ad74e0b86b96628a8e029a48b71cf94ffb5cc22694b121a8453129fe9c",
-      "size": 91680,
+      "sha256": "cbcecdbc5194940fe1ebd0498e9136ba83749dfe297459a4de1d127e1943bc88",
+      "size": 91656,
       "mode": "755"
     },
     {
@@ -70,8 +70,8 @@
       "dest": "/usr/bin/wakewordd",
       "asset": "wakewordd",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main",
-      "sha256": "34f3e3baca4f7487dcc74ed61d652e9ad2c6ccc0b9a95ef3ad8368cf0f7e81c0",
-      "size": 7900904,
+      "sha256": "ccefee3cd74347484c06ab5582876d004d1b76e563e4e1f214e8886af7df54c2",
+      "size": 392560,
       "mode": "755"
     },
     {
@@ -94,8 +94,8 @@
       "dest": "/usr/bin/capsula-alice-launcher.sh",
       "asset": "capsula-alice-launcher.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice-launcher.sh&branch=main",
-      "sha256": "6f01e1e752333bbfc4d5dea80ec0f1881414a89c7cbcc2c36679b8dfef952741",
-      "size": 5186,
+      "sha256": "312f3e2c90e9ced1ecc0a525b6f250ae448e76c423d70d942c0a133d2d3633cf",
+      "size": 5440,
       "mode": "755"
     },
     {

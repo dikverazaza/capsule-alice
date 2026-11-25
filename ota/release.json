@@ -1,11 +1,11 @@
 {
-  "tag": "v20261125.34",
-  "version": "20261125.34",
-  "name": "Capsule Alice OTA 20261125.34 (Mini)",
+  "tag": "v20261125.35",
+  "version": "20261125.35",
+  "name": "Capsule Alice OTA 20261125.35 (Mini)",
   "manifest_txt": "manifest.txt",
   "manifest_json": "manifest.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA release 20261125.34 (Mini & Base dual-model support)\n\n- Auto-detect capsule model (mini vs base) in capsula-ota and download model-specific manifest (manifest.txt / manifest-base.txt)\n- Universal PulseAudio socket discovery across /tmp/pulse-*/native and /run/pulse/native\n- Support base VK Capsule 2019 build (--features base) with capsula-led idle clock and LED-ring weather/volume indicators",
+  "body": "OTA release 20261125.35 (Mini & Base dual-model support)\n\n- Keep Mini touch & mic setup unchanged while syncing Base mic calibration in launcher\n- Ensure clean OTA upgrades across Mini and Base models",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
