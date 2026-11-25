@@ -1,13 +1,13 @@
 {
-  "version": "20261125.30",
-  "tag": "v20261125.30",
+  "version": "20261125.31",
+  "tag": "v20261125.31",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
       "asset": "capsula-ota.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main",
-      "sha256": "906364eaef5fd5e1c76b313612b1ee3758582ff93a5617897015fe045e6c2e35",
-      "size": 30820,
+      "sha256": "f57d44c3a21e20af5dfcd484c2f06ec3e364f42f88922000828e7175a0325a65",
+      "size": 30948,
       "mode": "755"
     },
     {
@@ -38,16 +38,16 @@
       "dest": "/usr/bin/capsula-alice",
       "asset": "capsula-alice",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice&branch=main",
-      "sha256": "aa3b726aa6d43f50e7156c6e88251a8851133c75a5dadaa84aff573ca055d439",
-      "size": 2337912,
+      "sha256": "71a095e07d6df801511a8f123ccfbd6cdb1253401c4f1bf6f8f3a80595a75352",
+      "size": 2338000,
       "mode": "755"
     },
     {
       "dest": "/usr/bin/ring_daemon",
       "asset": "ring_daemon",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/ring_daemon&branch=main",
-      "sha256": "9342f590ec4d443a95a20160b29cb48fa8a8ee2e420351d12b2c614c8c3a94f0",
-      "size": 79504,
+      "sha256": "c98f47fed75d9868faa3fbc64cd346d90b3d8a7a9a4e1953102383b2a11a362e",
+      "size": 79864,
       "mode": "755"
     },
     {

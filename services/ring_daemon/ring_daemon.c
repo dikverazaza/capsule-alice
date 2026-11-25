@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <time.h>
 #include <errno.h>
+#include <poll.h>
 
 #define RING_WRITE 0x40107a01
 #define NUM_LEDS 12
@@ -812,7 +813,15 @@ int main(int argc, char **argv) {
             }
         }
 
-        usleep(40000);
+        if (fifo_fd >= 0) {
+            struct pollfd pfd;
+            pfd.fd = fifo_fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            poll(&pfd, 1, 40);
+        } else {
+            usleep(40000);
+        }
     }
 
     clear_ring();
