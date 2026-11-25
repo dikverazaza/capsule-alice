@@ -1,0 +1,81 @@
+{
+  "tag": "v20261125.30",
+  "version": "20261125.30",
+  "name": "Capsule Alice OTA 20261125.30",
+  "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
+  "body": "OTA release 20261125.30\n\n- Non-blocking concurrent SPP server + AVRCP BT media controls + Wi-Fi IP poll\n- 9-mode Nightlight Studio (fireplace, aurora, ocean, comet, sparkle, sunrise, timer, speed, RGB)\n- Automatic whisper detection with per-turn whisper TTS reply + fixed empty-ASR VAD\n- GitFlic primary OTA repository migrated to sawapap/capsule-alice",
+  "files": [
+    {
+      "dest": "/usr/bin/capsula-ota",
+      "asset": "capsula-ota.sh",
+      "source": "ota/assets/capsula-ota.sh",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/init.d/S98capsula-ota",
+      "asset": "S98capsula-ota",
+      "source": "ota/assets/S98capsula-ota",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/capsula-ota.conf",
+      "asset": "capsula-ota.conf",
+      "source": "ota/assets/capsula-ota.conf",
+      "mode": "644"
+    },
+    {
+      "dest": "/etc/init.d/S50avahi-daemon",
+      "asset": "S50avahi-daemon",
+      "source": "ota/assets/S50avahi-daemon",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-alice",
+      "asset": "capsula-alice",
+      "source": "ota/assets/capsula-alice",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/ring_daemon",
+      "asset": "ring_daemon",
+      "source": "ota/assets/ring_daemon",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/wakewordd",
+      "asset": "wakewordd",
+      "source": "ota/assets/wakewordd",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-audio",
+      "asset": "capsula-audio",
+      "source": "ota/assets/capsula-audio",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-yandex",
+      "asset": "capsula-yandex",
+      "source": "ota/assets/capsula-yandex",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-alice-launcher.sh",
+      "asset": "capsula-alice-launcher.sh",
+      "source": "ota/assets/capsula-alice-launcher.sh",
+      "mode": "755"
+    },
+    {
+      "dest": "/usr/bin/capsula-bt",
+      "asset": "capsula-bt",
+      "source": "ota/assets/capsula-bt",
+      "mode": "755"
+    },
+    {
+      "dest": "/etc/init.d/S60bluetooth",
+      "asset": "S60bluetooth",
+      "source": "ota/assets/S60bluetooth",
+      "mode": "755"
+    }
+  ]
+}
