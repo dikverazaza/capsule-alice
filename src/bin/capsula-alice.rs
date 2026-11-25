@@ -85,8 +85,15 @@ static ALICE_BUSY: AtomicBool = AtomicBool::new(false);
 static LAST_RING_IS_MUSIC: AtomicBool = AtomicBool::new(false);
 static LAST_MUSIC_START_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+static ALLOW_FOLLOWUP: AtomicBool = AtomicBool::new(false);
+
+fn set_allow_followup(allow: bool) {
+    ALLOW_FOLLOWUP.store(allow, Ordering::SeqCst);
+}
+
 fn mark_music_started() {
     MUSIC_PLAYING.store(true, Ordering::SeqCst);
+    set_allow_followup(false);
     notify_bt_ipc_fire_and_forget("AVRCP|pause");
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -610,13 +617,25 @@ fn format_temp_4chars(temp_c: i32) -> [char; 4] {
         ['-', dig((a / 10) % 10), dig(a % 10), '°']
     } else if t < 0 {
         let a = (-t) as u32;
-        ['-', dig(a), '°', 'C']
+        [' ', '-', dig(a), '°']
     } else if t < 10 {
         let a = t as u32;
-        [' ', dig(a), '°', 'C']
+        [' ', ' ', dig(a), '°']
     } else {
         let a = t as u32;
-        [dig((a / 10) % 10), dig(a % 10), '°', 'C']
+        [' ', dig((a / 10) % 10), dig(a % 10), '°']
+    }
+}
+
+fn format_volume_4chars(vol: u32) -> [char; 4] {
+    let dig = |n: u32| -> char { (b'0' + ((n % 10) as u8)) as char };
+    let v = vol.min(100);
+    if v >= 100 {
+        [' ', '1', '0', '0']
+    } else if v >= 10 {
+        [' ', ' ', dig(v / 10), dig(v % 10)]
+    } else {
+        [' ', ' ', ' ', dig(v)]
     }
 }
 
@@ -771,10 +790,44 @@ fn record_weather_temp(query: &str, reply: &str, show_now: bool) -> Option<i32> 
         *g = Some((temp, Instant::now()));
     }
     println!("[Weather LED] Определена температура: {temp}°C");
-    if show_now {
+    if show_now && CLOCK_WEATHER_CYCLE.load(Ordering::Relaxed) {
         show_screen_overlay(ScreenOverlay::Temperature(temp), Duration::from_secs(14));
     }
     Some(temp)
+}
+
+fn is_weather_query(query: &str) -> bool {
+    let ql = query.to_lowercase().replace('ё', "е");
+    [
+        "погод", "градус", "температур", "на улице", "прогноз",
+        "холодно ли", "тепло ли", "мороз", "дожд", "снег",
+    ]
+    .iter()
+    .any(|kw| ql.contains(kw))
+}
+
+fn is_smart_home_intent(query: &str, vr_speech: &str) -> bool {
+    if vr_speech.contains("alice-iot") || vr_speech.contains("iot-sounds") {
+        return true;
+    }
+    let ql = query.to_lowercase().replace('ё', "е");
+    let has_action = [
+        "включ", "выключ", "отключ", "выруб", "вруб",
+        "переключ", "открой", "закрой", "запусти", "прибавь", "убавь",
+    ]
+    .iter()
+    .any(|a| ql.contains(a));
+    if !has_action {
+        return false;
+    }
+    [
+        "свет", "ламп", "люстр", "торшер", "бра", "розетк", "выключател",
+        "реле", "гирлянд", "кондиционер", "чайник", "пылесос", "телевизор",
+        "увлажнител", "штор", "обогревател", "вентилятор", "кофеварк",
+        "устройств", "умн", "очистител", "датчик", "подсветк", "ночник",
+    ]
+    .iter()
+    .any(|dev| ql.contains(dev))
 }
 
 fn read_pulse_master_volume() -> Option<u32> {
@@ -897,13 +950,7 @@ fn spawn_clock_daemon() {
                 match kind {
                     ScreenOverlay::Volume(vol) => {
                         brightness = brightness.max(120);
-                        let dig = |n: u32| -> char { (b'0' + ((n % 10) as u8)) as char };
-                        if vol >= 100 {
-                            render_chars_4(['L', '1', '0', '0'], &mut active_leds);
-                        } else {
-                            let tens = (vol / 10).min(9);
-                            render_chars_4(['L', if tens > 0 { dig(tens) } else { ' ' }, dig(vol), ' '], &mut active_leds);
-                        }
+                        render_chars_4(format_volume_4chars(vol), &mut active_leds);
                     }
                     ScreenOverlay::Temperature(temp) => {
                         brightness = brightness.max(115);
@@ -966,29 +1013,22 @@ fn spawn_clock_daemon() {
                     active_leds[COLON_BOTTOM] = true;
                 } else {
                     let (hour, min, sec) = get_local_h_m_s();
-                    // Приоритет 3: Раз в минуту (:50..:54) на 5 с показываем температуру за окном, если она свежая
-                    let show_ambient_temp = CLOCK_WEATHER_CYCLE.load(Ordering::Relaxed)
-                        && (50..=54).contains(&sec);
-                    if let Some(temp) = if show_ambient_temp { current_cached_outdoor_temp() } else { None } {
-                        render_chars_4(format_temp_4chars(temp), &mut active_leds);
-                    } else {
-                        // Обычные часы ЧЧ:ММ с мигающим двоеточием
-                        let d1 = hour / 10;
-                        let d2 = hour % 10;
-                        let d3 = min / 10;
-                        let d4 = min % 10;
+                    // Обычные часы ЧЧ:ММ с мигающим двоеточием (погода показывается только по запросу)
+                    let d1 = hour / 10;
+                    let d2 = hour % 10;
+                    let d3 = min / 10;
+                    let d4 = min % 10;
 
-                        if d1 > 0 {
-                            apply_digit_mask(&D1, get_digit_mask(d1), &mut active_leds);
-                        }
-                        apply_digit_mask(&D2, get_digit_mask(d2), &mut active_leds);
-                        apply_digit_mask(&D3, get_digit_mask(d3), &mut active_leds);
-                        apply_digit_mask(&D4, get_digit_mask(d4), &mut active_leds);
+                    if d1 > 0 {
+                        apply_digit_mask(&D1, get_digit_mask(d1), &mut active_leds);
+                    }
+                    apply_digit_mask(&D2, get_digit_mask(d2), &mut active_leds);
+                    apply_digit_mask(&D3, get_digit_mask(d3), &mut active_leds);
+                    apply_digit_mask(&D4, get_digit_mask(d4), &mut active_leds);
 
-                        if sec % 2 == 0 {
-                            active_leds[COLON_TOP] = true;
-                            active_leds[COLON_BOTTOM] = true;
-                        }
+                    if sec % 2 == 0 {
+                        active_leds[COLON_TOP] = true;
+                        active_leds[COLON_BOTTOM] = true;
                     }
                 }
             }
@@ -2054,6 +2094,16 @@ struct UniproxySession {
     device_uuid: String,
 }
 
+struct VinsStreamResult {
+    reply: String,
+    duration: Duration,
+    played_so_far: Duration,
+    has_music: bool,
+    has_pause: bool,
+    track_id: Option<String>,
+    allow_followup: bool,
+}
+
 impl UniproxySession {
     fn new(token: String) -> Self {
         let device_uuid = get_or_create_device_uuid();
@@ -2265,14 +2315,13 @@ impl UniproxySession {
     /// Полный конвейер «вопрос → Vins → TTS» в ОДНОМ WebSocket-соединении.
     /// Аудио отдаётся потоком в `audio_tx` по мере прихода: воспроизведение
     /// начинается на первом чанке, не дожидаясь конца синтеза.
-    /// Возвращает (текст ответа, длительность PCM, уже отыграно, музыка-флаг, пауза-флаг, track_id).
     async fn ask_vins_and_stream(
         &self,
         text: &str,
         audio_tx: Option<std::sync::mpsc::Sender<Vec<u8>>>,
         mut pre_ws: Option<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>,
         is_followup: bool,
-    ) -> Result<(String, Duration, Duration, bool, bool, Option<String>)> {
+    ) -> Result<VinsStreamResult> {
         let mut ws = match pre_ws.take() {
             Some(w) => w,
             None => self.connect_and_sync().await?,
@@ -2328,9 +2377,13 @@ impl UniproxySession {
 
         // 2. Ждём VinsResponse и поток TTS (принимаем ТОЛЬКО подтверждённый 48kHz PCM!)
         let mut reply_text = String::new();
+        let mut vr_speech_text = String::new();
         let mut replaced_reply = false;
         let mut has_music = false;
         let mut has_pause = false;
+        let mut has_timer_dir = false;
+        let mut vins_should_listen = false;
+        let mut detected_temp = false;
         let mut track_id: Option<String> = None;
         let mut total_pcm = 0usize;
         let mut tts_requested = false;
@@ -2388,7 +2441,17 @@ impl UniproxySession {
                         let dname = v.pointer("/directive/header/name").and_then(|n| n.as_str()).unwrap_or("");
 
                         if dns == "Vins" && dname == "VinsResponse" && vins_resp_at.is_none() {
-                            let resp = v.pointer("/directive/payload/response");
+                            let pl = v.pointer("/directive/payload");
+                            let resp = pl.and_then(|p| p.get("response"));
+                            vins_should_listen = pl
+                                .and_then(|p| p.pointer("/voice_response/should_listen"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            vr_speech_text = pl
+                                .and_then(|p| p.pointer("/voice_response/output_speech/text"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
                             if let Some(cards) = resp.and_then(|r| r.get("cards")).and_then(|c| c.as_array()) {
                                 for card in cards {
                                     if let Some(t) = card.get("text").and_then(|s| s.as_str()) {
@@ -2402,20 +2465,20 @@ impl UniproxySession {
                                     reply_text = t.to_string();
                                 }
                             }
-                            if reply_text.is_empty() {
-                                if let Some(t) = resp.and_then(|r| r.pointer("/voice_response/output_speech/text")).and_then(|s| s.as_str()) {
-                                    reply_text = t.to_string();
-                                }
+                            if reply_text.is_empty() && !vr_speech_text.is_empty() {
+                                reply_text = vr_speech_text.clone();
                             }
                             if let Some(dirs) = resp.and_then(|r| r.get("directives")).and_then(|d| d.as_array()) {
                                 for dir_item in dirs {
                                     let dn = dir_item.get("name").and_then(|n| n.as_str()).unwrap_or("");
                                     let dp = dir_item.get("payload");
-                                    if dn == "music_play" {
+                                    if dn == "music_play" || dn == "radio_play" {
                                         has_music = true;
                                         track_id = dp.and_then(|p| p.get("first_track_id")).and_then(|id| id.as_str()).map(|s| s.to_string());
                                     } else if dn == "player_pause" || dn == "player_stop" {
                                         has_pause = true;
+                                    } else if matches!(dn, "set_timer" | "set_alarm" | "timer_stop" | "alarm_stop") {
+                                        has_timer_dir = true;
                                     }
                                 }
                             }
@@ -2424,7 +2487,7 @@ impl UniproxySession {
                                 reply_text = next_vins_fallback_reply().to_string();
                                 replaced_reply = true;
                             } else {
-                                record_weather_temp(text, &reply_text, audio_tx.is_some());
+                                detected_temp = record_weather_temp(text, &reply_text, audio_tx.is_some()).is_some();
                             }
                             // Vins иногда отдаёт служебный отказ вместо ответа.
                             // Не озвучиваем его: используем пул естественных коротких ответов.
@@ -2570,8 +2633,26 @@ impl UniproxySession {
         if reply_text.is_empty() {
             reply_text = "Я вас слушаю!".to_string();
         }
+        let suppress_followup = has_music
+            || has_pause
+            || has_timer_dir
+            || detected_temp
+            || is_weather_query(text)
+            || is_smart_home_intent(text, &vr_speech_text);
+        let allow_followup = vins_should_listen && !suppress_followup;
+        println!(
+            "[Vins Listen] should_listen={vins_should_listen} suppress={suppress_followup} -> followup={allow_followup}"
+        );
         let played_so_far = first_audio_at.map(|t| t.elapsed()).unwrap_or(Duration::ZERO);
-        Ok((reply_text, pcm_duration(total_pcm, SAMPLE_RATE_PLAY), played_so_far, has_music, has_pause, track_id))
+        Ok(VinsStreamResult {
+            reply: reply_text,
+            duration: pcm_duration(total_pcm, SAMPLE_RATE_PLAY),
+            played_so_far,
+            has_music,
+            has_pause,
+            track_id,
+            allow_followup,
+        })
     }
 
     /// Silent background Vins TextInput query to populate outdoor temperature on the front LED clock.
@@ -3600,14 +3681,6 @@ fi
         warm_yandex_radio_catalog(&warmup_token).await;
     });
     spawn_alice_control_server(uniproxy.clone());
-    let weather_up = uniproxy.clone();
-    tokio::spawn(async move {
-        sleep(Duration::from_secs(15)).await;
-        loop {
-            let _ = weather_up.fetch_weather_silent().await;
-            sleep(Duration::from_secs(45 * 60)).await;
-        }
-    });
 
     // 6. Spawn PulseAudio microphone recorder with self-healing auto-respawn:
     //    parec --device=speex --rate=16000 --channels=1 --format=s16le
@@ -3899,10 +3972,21 @@ fi
                     state = "WAITING_WAKEWORD";
                     continue;
                 }
-                if MUSIC_PLAYING.load(Ordering::SeqCst) {
-                    println!("[*] Алиса закончила ответ. Играет музыка — ожидание слова «Алиса».");
+                if MUSIC_PLAYING.load(Ordering::SeqCst) || RADIO_ACTIVE.load(Ordering::SeqCst) {
+                    println!("[*] Алиса закончила ответ. Играет музыка/радио — ожидание слова «Алиса».");
                     unduck_music();
                     set_ring("music");
+                    set_alice_busy(false);
+                    let _ = std::fs::write(WAKE_TRIGGER_FILE, "");
+                    state = "WAITING_WAKEWORD";
+                    is_followup_turn = false;
+                    followup_turns = 0;
+                    continue;
+                }
+                if !ALLOW_FOLLOWUP.load(Ordering::SeqCst) {
+                    println!("[*] Алиса закончила ответ. Диалог завершён — ожидание слова «Алиса».");
+                    unduck_music();
+                    set_ring("off");
                     set_alice_busy(false);
                     let _ = std::fs::write(WAKE_TRIGGER_FILE, "");
                     state = "WAITING_WAKEWORD";
@@ -4331,6 +4415,7 @@ fi
                     println!("[ASR Команда]: «{}»", cmd);
                     let was_followup = is_followup_turn;
                     is_followup_turn = false;
+                    set_allow_followup(false);
                     TASK_WHISPER
                         .scope(std::cell::Cell::new(turn_whisper), async {
                             execute_command(&cmd, &uniproxy, vins_ws, was_followup, &mut speech_end_time, &mut state).await;
@@ -4510,23 +4595,28 @@ async fn speak_dynamic_reply(
     set_ring("think");
     let reply_tx = spawn_speech_stream(SAMPLE_RATE_PLAY);
     match uniproxy.ask_vins_and_stream(prompt, reply_tx, vins_ws, false).await {
-        Ok((reply, dur, played_so_far, has_music, has_pause, _track_id)) => {
-            println!("[Dynamic] Vins: «{reply}» (запрос: «{prompt}», PCM {:.2} с, отыграно {:.2} с)",
-                     dur.as_secs_f32(), played_so_far.as_secs_f32());
-            if has_pause {
-                MUSIC_PLAYING.store(false, Ordering::SeqCst);
-                send_music_cmd("pause");
+        Ok(res) => {
+            println!("[Dynamic] Vins: «{}» (запрос: «{prompt}», PCM {:.2} с, отыграно {:.2} с)",
+                     res.reply, res.duration.as_secs_f32(), res.played_so_far.as_secs_f32());
+            if res.has_pause {
+                stop_radio();
+                pause_music();
             }
-            if has_music {
-                mark_music_started();
-                send_music_cmd("wave");
+            if res.has_music {
+                if let Some(tid) = res.track_id {
+                    start_yandex_music(&format!("play:{tid}"));
+                } else {
+                    start_yandex_music("wave");
+                }
             }
-            let remaining = dur.saturating_sub(played_so_far);
+            set_allow_followup(res.allow_followup);
+            let remaining = res.duration.saturating_sub(res.played_so_far);
             *speech_end_time = Instant::now() + remaining + Duration::from_millis(200);
             *state = "SPEAKING";
         }
         Err(e) => {
             eprintln!("[Dynamic] Vins недоступен ({e}); локальный ответ «{fallback}».");
+            set_allow_followup(fallback == "Слушаю вас");
             speak_text(fallback, uniproxy, speech_end_time, state).await;
         }
     }
@@ -5106,12 +5196,12 @@ async fn execute_command(
                 let reply_tx = spawn_speech_stream(SAMPLE_RATE_PLAY);
                 set_ring("think");
                 match uniproxy.ask_vins_and_stream(cmd, reply_tx, warm_ws.take(), is_followup).await {
-                    Ok((reply, dur, played_so_far, _has_music, _has_pause, _track_id)) => {
-                        let lower_r = reply.to_lowercase();
-                        if dur.is_zero() || reply.is_empty() || reply == "Я вас слушаю!" || lower_r.contains("сейчас узна") {
+                    Ok(res) => {
+                        let lower_r = res.reply.to_lowercase();
+                        if res.duration.is_zero() || res.reply.is_empty() || res.reply == "Я вас слушаю!" || lower_r.contains("сейчас узна") {
                             speak_text(&fallback_phrase, uniproxy, speech_end_time, state).await;
                         } else {
-                            let remaining = dur.saturating_sub(played_so_far);
+                            let remaining = res.duration.saturating_sub(res.played_so_far);
                             *speech_end_time = Instant::now() + remaining + Duration::from_millis(200);
                             *state = "SPEAKING";
                         }
@@ -5250,26 +5340,28 @@ async fn execute_command(
 
     set_ring("think");
     match uniproxy.ask_vins_and_stream(cmd, reply_tx, warm_ws, is_followup).await {
-        Ok((reply, dur, played_so_far, has_music, has_pause, track_id)) => {
+        Ok(res) => {
             println!("[Vins Ответ]: «{}» (PCM {:.2} с, уже проиграно {:.2} с)",
-                     reply, dur.as_secs_f32(), played_so_far.as_secs_f32());
-            if has_pause {
+                     res.reply, res.duration.as_secs_f32(), res.played_so_far.as_secs_f32());
+            if res.has_pause {
                 stop_radio();
                 pause_music();
             }
-            if has_music {
-                if let Some(tid) = track_id {
+            if res.has_music {
+                if let Some(tid) = res.track_id {
                     start_yandex_music(&format!("play:{tid}"));
                 } else {
                     start_yandex_music("wave");
                 }
             }
-            let remaining = dur.saturating_sub(played_so_far);
+            set_allow_followup(res.allow_followup);
+            let remaining = res.duration.saturating_sub(res.played_so_far);
             *speech_end_time = Instant::now() + remaining + Duration::from_millis(200);
             *state = "SPEAKING";
         }
         Err(e) => {
             eprintln!("[Vins Error]: {e}");
+            set_allow_followup(false);
             speak_text("Извините, не удалось связаться с сервером.", uniproxy, speech_end_time, state).await;
         }
     }
@@ -5292,6 +5384,7 @@ async fn announce_radio_outcome(
             true
         }
         RadioStartOutcome::Rotor { title } => {
+            mark_music_started();
             speak_text_with_ws(&format!("Включаю волну «{title}»."), uniproxy, warm_ws.take(), speech_end_time, state).await;
             true
         }
@@ -5751,23 +5844,23 @@ async fn handle_alice_ipc_command(cmd: &str, uniproxy: &UniproxySession) -> Stri
                 let tx = spawn_speech_stream(SAMPLE_RATE_PLAY);
                 set_ring("think");
                 match uniproxy.ask_vins_and_stream(query.trim(), tx, None, false).await {
-                    Ok((reply, dur, _, has_music, has_pause, track_id)) => {
-                        if has_pause {
+                    Ok(res) => {
+                        if res.has_pause {
                             stop_radio();
                             pause_music();
                         }
-                        if has_music {
-                            if let Some(tid) = track_id {
+                        if res.has_music {
+                            if let Some(tid) = res.track_id {
                                 start_yandex_music(&format!("play:{tid}"));
                             } else {
                                 start_yandex_music("wave");
                             }
                         }
                         tokio::spawn(async move {
-                            tokio::time::sleep(dur + Duration::from_millis(200)).await;
+                            tokio::time::sleep(res.duration + Duration::from_millis(200)).await;
                             set_ring_idle();
                         });
-                        return reply;
+                        return res.reply;
                     }
                     Err(e) => {
                         set_ring_idle();
@@ -5974,10 +6067,26 @@ mod tests {
         assert_eq!(extract_temperature_celsius("который час", "Сейчас 14 часов."), None);
         assert_eq!(extract_temperature_celsius("поставь таймер", "Таймер на 5 минут установлен."), None);
 
-        assert_eq!(format_temp_4chars(-1), ['-', '1', '°', 'C']);
+        assert_eq!(format_temp_4chars(-1), [' ', '-', '1', '°']);
+        assert_eq!(format_temp_4chars(-10), ['-', '1', '0', '°']);
         assert_eq!(format_temp_4chars(-15), ['-', '1', '5', '°']);
-        assert_eq!(format_temp_4chars(5), [' ', '5', '°', 'C']);
-        assert_eq!(format_temp_4chars(23), ['2', '3', '°', 'C']);
+        assert_eq!(format_temp_4chars(5), [' ', ' ', '5', '°']);
+        assert_eq!(format_temp_4chars(23), [' ', '2', '3', '°']);
+
+        assert_eq!(format_volume_4chars(5), [' ', ' ', ' ', '5']);
+        assert_eq!(format_volume_4chars(20), [' ', ' ', '2', '0']);
+        assert_eq!(format_volume_4chars(100), [' ', '1', '0', '0']);
+    }
+
+    #[test]
+    fn suppresses_followup_for_smarthome_and_weather() {
+        assert!(is_smart_home_intent("включи свет", ""));
+        assert!(is_smart_home_intent("выключи розетку на кухне", ""));
+        assert!(is_smart_home_intent("сделай что-нибудь", "<speaker audio=\"alice-iot-sounds-turn-on.opus\">"));
+        assert!(!is_smart_home_intent("почему небо голубое", "Атмосфера рассеивает свет"));
+        assert!(is_weather_query("какая сейчас погода"));
+        assert!(is_weather_query("что на улице сегодня"));
+        assert!(!is_weather_query("расскажи анекдот"));
     }
 
     #[test]
