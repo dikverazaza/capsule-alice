@@ -1,0 +1,14 @@
+V|1
+VERSION|20261125.30
+FILE|/usr/bin/capsula-ota|capsula-ota.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main|906364eaef5fd5e1c76b313612b1ee3758582ff93a5617897015fe045e6c2e35|30820|755
+FILE|/etc/init.d/S98capsula-ota|S98capsula-ota|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S98capsula-ota&branch=main|25b17776a06d6da0e704baff35f465beb373bd57a7a081c5f8c818ba541ba0e2|1213|755
+FILE|/etc/capsula-ota.conf|capsula-ota.conf|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.conf&branch=main|c11627b35d64a090a4d58d7aade07b9cd485ff4ce5a83b8b6d5315b347c076bb|2027|644
+FILE|/etc/init.d/S50avahi-daemon|S50avahi-daemon|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S50avahi-daemon&branch=main|c0c60545f7bb158ff3c82c06a1e80b983f6b684027f89d1e353562df9134fa55|1537|755
+FILE|/usr/bin/capsula-alice|capsula-alice|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice&branch=main|aa3b726aa6d43f50e7156c6e88251a8851133c75a5dadaa84aff573ca055d439|2337912|755
+FILE|/usr/bin/ring_daemon|ring_daemon|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/ring_daemon&branch=main|9342f590ec4d443a95a20160b29cb48fa8a8ee2e420351d12b2c614c8c3a94f0|79504|755
+FILE|/usr/bin/wakewordd|wakewordd|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main|34f3e3baca4f7487dcc74ed61d652e9ad2c6ccc0b9a95ef3ad8368cf0f7e81c0|7900904|755
+FILE|/usr/bin/capsula-audio|capsula-audio|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-audio&branch=main|768546205c6e871a7e7340de0c31fcdc443a609bdc7ee1b6dc67120ed0de636a|2414256|755
+FILE|/usr/bin/capsula-yandex|capsula-yandex|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-yandex&branch=main|142afbef705d51653813e7807fbc31787b3f5f597f983466999ae710f6dac582|2997696|755
+FILE|/usr/bin/capsula-alice-launcher.sh|capsula-alice-launcher.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice-launcher.sh&branch=main|6db8bf5c60bc1c8c4823a3a835236d8e31ad089ea700ece0282761f5def0ec88|4467|755
+FILE|/usr/bin/capsula-bt|capsula-bt|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-bt&branch=main|bcab7b9a08075cf8e79f378bcebdf95d4edcde350c289e24b7f2f56d09aa10b1|2696312|755
+FILE|/etc/init.d/S60bluetooth|S60bluetooth|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S60bluetooth&branch=main|4607afecd02ace4f65445a17eac62330d9fcfdb1efb30f8543486a1cbf608fef|905|755
