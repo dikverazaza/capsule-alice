@@ -31,20 +31,20 @@
 // Скалярный порог не разделяет «паук» 0.449 и тихий «Алиса» 0.375–0.431.
 // Решение по форме пика: длительность, число устойчивых кадров и масса огибающей.
 // Обычный режим (в комнате без собственной музыки): уверенный отклик без крика.
-#define ACTIVATION_THRESHOLD 0.365f
+#define ACTIVATION_THRESHOLD 0.355f
 #define SUSTAINED_FLOOR 0.235f
 #define NOISE_FLOOR 0.140f
 // Пороги во время собственной музыки/радио, чтобы вокал трека не будил Алису.
-#define MUSIC_ACTIVATION_THRESHOLD 0.465f
-#define MUSIC_SUSTAINED_FLOOR 0.285f
+#define MUSIC_ACTIVATION_THRESHOLD 0.415f
+#define MUSIC_SUSTAINED_FLOOR 0.260f
 #define PREAMP_GAIN_MINI 4.5f        // 4.5x в wakewordd * 1.5x PulseAudio = 6.75x
-#define PREAMP_GAIN_BASE 5.2f        // 5.2x при 100% speex на Base (~227 RMS, без клиппинга)
+#define PREAMP_GAIN_BASE 4.8f        // 4.8x при 115% speex на Base (~225 RMS, без клиппинга)
 #define HISTORY_FRAMES 20            // 200 мс, 10 мс/шаг
 #define MIN_BATCH_STEPS 3            // 3 из 6 шагов в батче 60 мс
 #define MIN_SUSTAINED_FRAMES 5       // 5 кадров (50 мс) в окне 200 мс
-#define MUSIC_MIN_SUSTAINED_FRAMES 7
+#define MUSIC_MIN_SUSTAINED_FRAMES 5
 #define MIN_NET_MASS 1.25f           // Площадь огибающей над шумом
-#define MUSIC_MIN_NET_MASS 1.85f
+#define MUSIC_MIN_NET_MASS 1.45f
 #define TRIGGER_COOLDOWN_SEC 2
 
 static float g_preamp_gain = PREAMP_GAIN_MINI;

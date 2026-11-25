@@ -895,17 +895,57 @@ fn is_smart_home_intent(query: &str, vr_speech: &str) -> bool {
     .any(|dev| ql.contains(dev))
 }
 
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+fn volume_to_base_db(vol: u32) -> Option<f32> {
+    let v = vol.min(100);
+    if v == 0 {
+        None
+    } else if v <= 10 {
+        Some(-38.0 + (v as f32) * 0.8)
+    } else {
+        Some(-30.0 + ((v as f32 - 10.0) / 90.0) * 30.0)
+    }
+}
+
+#[cfg_attr(not(feature = "base"), allow(dead_code))]
+fn base_db_to_volume(db: f32) -> u32 {
+    if db <= -55.0 {
+        0
+    } else if db <= -30.0 {
+        (((db + 38.0) / 0.8).round() as i32).clamp(1, 10) as u32
+    } else {
+        ((10.0 + ((db + 30.0) / 30.0) * 90.0).round() as i32).clamp(10, 100) as u32
+    }
+}
+
 fn read_pulse_master_volume() -> Option<u32> {
     let sock = find_pulse_socket();
     let mut cmd = Command::new("pactl");
     if let Some(ref s) = sock {
         cmd.env("PULSE_SERVER", format!("unix:{s}"));
     }
-    let out = cmd.args(["get-sink-volume", "master"]).output().ok()?;
+    #[cfg(feature = "base")]
+    let sink_name = "alsa_playback";
+    #[cfg(not(feature = "base"))]
+    let sink_name = "master";
+
+    let out = cmd.args(["get-sink-volume", sink_name]).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
+    #[cfg(feature = "base")]
+    {
+        // Parse dB first (e.g. "-26.70 dB") so perceptual base curve maps back 1:1.
+        let tokens: Vec<&str> = text.split_whitespace().collect();
+        for w in tokens.windows(2) {
+            if w[1].starts_with("dB") {
+                if let Ok(db) = w[0].parse::<f32>() {
+                    return Some(base_db_to_volume(db));
+                }
+            }
+        }
+    }
     for tok in text.split_whitespace() {
         if let Some(num) = tok.strip_suffix('%') {
             if let Ok(v) = num.parse::<u32>() {
@@ -918,12 +958,35 @@ fn read_pulse_master_volume() -> Option<u32> {
 
 fn apply_volume(vol: u32) {
     let sock = find_pulse_socket();
-    let mut cmd = Command::new("pactl");
-    if let Some(ref s) = sock {
-        cmd.env("PULSE_SERVER", format!("unix:{s}"));
+    #[cfg(feature = "base")]
+    {
+        // Base Capsule routes master -> awsm_sink (LADSPA compressor) -> alsa_playback.
+        // Keep master at 100% so LADSPA never squashes 80/90/100%, and scale alsa_playback in dB.
+        let vol_arg = match volume_to_base_db(vol) {
+            Some(db) => format!("{db:.2}dB"),
+            None => "0%".to_string(),
+        };
+        let prefix = sock
+            .as_ref()
+            .map(|s| format!("PULSE_SERVER=unix:{s} "))
+            .unwrap_or_default();
+        let script = format!(
+            "{prefix}pactl set-sink-volume master 100% 2>/dev/null; {prefix}pactl set-sink-volume alsa_playback {vol_arg} 2>/dev/null"
+        );
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &script]);
+        spawn_reaped(&mut cmd);
+        return;
     }
-    cmd.args(["set-sink-volume", "master", &format!("{vol}%")]);
-    spawn_reaped(&mut cmd);
+    #[cfg(not(feature = "base"))]
+    {
+        let mut cmd = Command::new("pactl");
+        if let Some(ref s) = sock {
+            cmd.env("PULSE_SERVER", format!("unix:{s}"));
+        }
+        cmd.args(["set-sink-volume", "master", &format!("{vol}%")]);
+        spawn_reaped(&mut cmd);
+    }
     // Do not unmute here. A muted capsule must stay silent at night.
 }
 
@@ -3959,6 +4022,8 @@ async fn main() -> Result<()> {
     if let Some(vol) = read_pulse_master_volume() {
         CURRENT_VOLUME.store(vol, Ordering::SeqCst);
         println!("[Audio] Текущая громкость динамика: {vol}%");
+        #[cfg(feature = "base")]
+        apply_volume(vol);
     } else {
         apply_volume(CURRENT_VOLUME.load(Ordering::SeqCst));
     }
@@ -3986,7 +4051,7 @@ async fn main() -> Result<()> {
 
     // 3. Unmute speex source and mute Marusia in PulseAudio
     #[cfg(feature = "base")]
-    const SPEEX_SOURCE_VOL: &str = "65536";
+    const SPEEX_SOURCE_VOL: &str = "75366"; // 115% (~+3.6 dB): crisp ASR without 150% noise saturation
     #[cfg(not(feature = "base"))]
     const SPEEX_SOURCE_VOL: &str = "98304";
     let mic_setup_script = format!(r#"
@@ -4531,15 +4596,22 @@ fi
 
             let media_active = MUSIC_PLAYING.load(Ordering::SeqCst) || RADIO_ACTIVE.load(Ordering::SeqCst);
             let allow_whisper = AUTO_WHISPER.load(Ordering::SeqCst) && !media_active;
-            let cmd_speech_threshold = if media_active {
-                (noise_floor * 1.85 + 160.0).max(650.0)
+            // After duck_music() drops music to ~21%, do not keep pre-duck music floor (e.g. 600 -> 1010)
+            // pinned high, otherwise quiet word endings ("дела", "волну", "20") get chopped off.
+            let rec_floor = if media_active {
+                (noise_floor * 0.55).max(180.0)
             } else {
-                (noise_floor * 1.45 + 90.0).max(480.0)
+                noise_floor
+            };
+            let cmd_speech_threshold = if media_active {
+                (rec_floor * 1.65 + 110.0).max(520.0)
+            } else {
+                (rec_floor * 1.45 + 90.0).max(480.0)
             };
             let base_silence_threshold = if media_active {
-                (noise_floor * 1.50 + 110.0).max(520.0)
+                (rec_floor * 1.35 + 80.0).max(440.0)
             } else {
-                (noise_floor * 1.25 + 70.0).max(420.0)
+                (rec_floor * 1.25 + 70.0).max(420.0)
             };
 
             let trailing_speech_chunks = initial_seed
@@ -4637,27 +4709,29 @@ fi
                                     0.85 * speech_rms_ema + 0.15 * cur_rms
                                 };
                                 active_burst_chunks += 1;
-                                if active_burst_chunks >= 4 {
+                                if active_burst_chunks >= 3 {
                                     silence_chunks = 0;
+                                } else if active_burst_chunks >= 2 {
+                                    silence_chunks = silence_chunks.saturating_sub(15);
                                 }
                             } else {
                                 active_burst_chunks = 0;
                                 // Понижаем порог тишины для шёпота, чтобы паузы внутри шёпота не резались,
-                                // но уверенная тишина в 1.0с всегда завершала фразу (и клавиши не сбивали счётчик).
+                                // но уверенная тишина в 1.2с всегда завершала фразу (и не резала концы слов).
                                 let voice_floor = if media_active {
-                                    480.0
+                                    380.0
                                 } else if speech_frames_total >= 5 {
-                                    (speech_rms_ema * 0.22).clamp(320.0, 680.0)
+                                    (speech_rms_ema * 0.16).clamp(260.0, 440.0)
                                 } else {
-                                    340.0
+                                    300.0
                                 };
-                                let adaptive_silence_th = base_silence_threshold.min((speech_rms_ema * 0.72).max(320.0)).max(voice_floor);
+                                let adaptive_silence_th = base_silence_threshold.min((speech_rms_ema * 0.72).max(280.0)).max(voice_floor);
                                 if cur_rms <= adaptive_silence_th || cur_crest >= 4.2 || is_impulsive_click(&cur_samples, cur_crest) {
                                     silence_chunks += 1;
                                 } else {
                                     silence_chunks = silence_chunks.saturating_sub(1);
                                 }
-                                let tail_chunks = 50; // 1.0 с паузы
+                                let tail_chunks = 60; // 1.2 с паузы (не режет короткие слова в конце)
                                 if silence_chunks >= tail_chunks {
                                     // Если после wake word не было реальной речи (только хвост «Алиса»),
                                     // не отправляем пустоту в ASR, а даём договорить остаток окна 5с!
@@ -6548,5 +6622,21 @@ mod tests {
         assert_eq!(t.commit_point(), 0);
         assert_eq!(t.drag_steps, 0);
         let _ = t.end_touch();
+    }
+
+    #[test]
+    fn maps_base_volume_to_perceptual_db_and_back() {
+        assert_eq!(volume_to_base_db(0), None);
+        let db20 = volume_to_base_db(20).unwrap();
+        let db80 = volume_to_base_db(80).unwrap();
+        let db90 = volume_to_base_db(90).unwrap();
+        let db100 = volume_to_base_db(100).unwrap();
+        assert!((db20 - (-26.67)).abs() < 0.1, "expected ~-26.67 dB at 20%, got {db20}");
+        assert!(db100 > db90 && db90 > db80 && (db100 - db80) >= 6.0);
+        for v in [0u32, 5, 10, 20, 35, 50, 70, 80, 90, 100] {
+            if let Some(db) = volume_to_base_db(v) {
+                assert_eq!(base_db_to_volume(db), v);
+            }
+        }
     }
 }

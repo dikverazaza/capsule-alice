@@ -66,18 +66,23 @@ if [ -n "$PULSE_SOCK" ]; then
     export PULSE_SERVER="unix:$PULSE_SOCK"
 fi
 
-# Never raise the speaker volume. Only cap it when it is already above 20%.
-# The user may be asleep when OTA restarts services.
-_vol=$(pactl get-sink-volume master 2>/dev/null | grep -o '[0-9]*%' | head -n 1 | tr -d '%')
-case "$_vol" in
-    ''|*[!0-9]*) ;;
-    *) [ "$_vol" -gt 20 ] && pactl set-sink-volume master 20% 2>/dev/null ;;
-esac
-# speex mic at 100% required shouting on Mini; 250% saturated the noise floor. 150% is the balance.
-# Base Capsule (rk3308-vad) is far hotter (~227 RMS at 100%, ~740 RMS at 150%), so keep Base at 100%.
-_speex_vol="150%"
+# Never raise the speaker volume. Only cap it when above safe restart threshold.
+# Base routes master -> awsm_ladspa -> alsa_playback, so keep master=100% and cap alsa_playback at -26.7dB (~36%).
 if [ -e /dev/led_multi_ctrl ] || [ "$(cat /etc/capsula-model 2>/dev/null)" = "base" ]; then
-    _speex_vol="100%"
+    pactl set-sink-volume master 100% 2>/dev/null
+    _vol=$(pactl get-sink-volume alsa_playback 2>/dev/null | grep -o '[0-9]*%' | head -n 1 | tr -d '%')
+    case "$_vol" in
+        ''|*[!0-9]*) ;;
+        *) [ "$_vol" -gt 40 ] && pactl set-sink-volume alsa_playback -26.70dB 2>/dev/null ;;
+    esac
+    _speex_vol="115%"
+else
+    _vol=$(pactl get-sink-volume master 2>/dev/null | grep -o '[0-9]*%' | head -n 1 | tr -d '%')
+    case "$_vol" in
+        ''|*[!0-9]*) ;;
+        *) [ "$_vol" -gt 20 ] && pactl set-sink-volume master 20% 2>/dev/null ;;
+    esac
+    _speex_vol="150%"
 fi
 pactl set-source-mute speex 0 2>/dev/null
 pactl set-source-volume speex "$_speex_vol" 2>/dev/null
