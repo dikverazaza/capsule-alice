@@ -30,9 +30,9 @@
 #define MUSIC_PLAYING_FILE "/tmp/alice_music_playing"
 // Скалярный порог не разделяет «паук» 0.449 и тихий «Алиса» 0.375–0.431.
 // Решение по форме пика: длительность, число устойчивых кадров и масса огибающей.
-// Обычный режим (золотая середина между строгим 0.420 и слишком чувствительным 0.355).
-#define ACTIVATION_THRESHOLD 0.385f
-#define SUSTAINED_FLOOR 0.253f
+// Обычный режим: чуть строже 0.385 (чтобы не ловило «три» на 0.386), но мягче старых 0.420.
+#define ACTIVATION_THRESHOLD 0.400f
+#define SUSTAINED_FLOOR 0.265f
 #define NOISE_FLOOR 0.140f
 // Пороги во время собственной музыки/радио (середина между 0.465 и 0.415).
 #define MUSIC_ACTIVATION_THRESHOLD 0.440f
