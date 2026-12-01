@@ -1,0 +1,3 @@
+V|1
+VERSION|20261201.46
+FILE|/usr/bin/capsula-ota|capsula-ota.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main|e1651aa0bb555a42d4c84d731163337eee66581aebf2e3496004404e41505a9c|32472|755

@@ -1,13 +1,13 @@
 {
-  "version": "20261201.45",
-  "tag": "v20261201.45",
+  "version": "20261201.47",
+  "tag": "v20261201.47",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
       "asset": "capsula-ota.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main",
-      "sha256": "05b69a7a790ba9ee8abc447e094017df60090c5f4285dc50fa6164184128b9e7",
-      "size": 32410,
+      "sha256": "e1651aa0bb555a42d4c84d731163337eee66581aebf2e3496004404e41505a9c",
+      "size": 32472,
       "mode": "755"
     },
     {
@@ -54,9 +54,25 @@
       "dest": "/usr/bin/wakewordd",
       "asset": "wakewordd",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main",
-      "sha256": "c35f1d13d0bb8d8ff24585063e93f52b5a1adb8f8dab3e13d8e0ca096bdf6fde",
-      "size": 392536,
+      "sha256": "67ef11a893f43570d77c7648e61e29bda84de3e8ac7497d90464a588cffb01d8",
+      "size": 185448,
       "mode": "755"
+    },
+    {
+      "dest": "/usr/lib/libc_ww.so",
+      "asset": "libc_ww.so",
+      "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/libc_ww.so&branch=main",
+      "sha256": "9eb4241f5fb425e0c5e3af687169bb947e5d530a080abf4e37d1b9cd014a1c94",
+      "size": 398096,
+      "mode": "644"
+    },
+    {
+      "dest": "/usr/lib/alisa.tflite",
+      "asset": "alisa.tflite",
+      "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/alisa.tflite&branch=main",
+      "sha256": "96dcc262fa0b6a90a046d11f034b37fafcaa63d7ec68e1492316347fb219b10a",
+      "size": 60840,
+      "mode": "644"
     },
     {
       "dest": "/usr/bin/capsula-audio",

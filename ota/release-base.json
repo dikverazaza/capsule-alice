@@ -1,11 +1,11 @@
 {
-  "tag": "v20261201.45",
-  "version": "20261201.45",
-  "name": "Capsule Alice OTA 20261201.45 (Base 2019)",
+  "tag": "v20261201.47",
+  "version": "20261201.47",
+  "name": "Capsule Alice OTA 20261201.47 (Base 2019)",
   "manifest_txt": "manifest-base.txt",
   "manifest_json": "manifest-base.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA release 20261125.35 for Base VK Capsule (2019)\n\n- Disable top-panel tap wake/interrupt on Base (rotary volume swipe only)\n- Filter Type-A multitouch / coordinate jump noise on hy46xx_ts\n- Calibrate Base speex mic volume to 100% (65536) so VAD ends commands cleanly after 1s silence",
+  "body": "OTA 20261201.46: replace custom wake spotter with microWakeWord \"алиса\" model and strict 60ms window.",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -60,6 +60,18 @@
       "asset": "wakewordd",
       "source": "ota/assets/wakewordd",
       "mode": "755"
+    },
+    {
+      "dest": "/usr/lib/libc_ww.so",
+      "asset": "libc_ww.so",
+      "source": "ota/assets/libc_ww.so",
+      "mode": "644"
+    },
+    {
+      "dest": "/usr/lib/alisa.tflite",
+      "asset": "alisa.tflite",
+      "source": "ota/assets/alisa.tflite",
+      "mode": "644"
     },
     {
       "dest": "/usr/bin/capsula-audio",

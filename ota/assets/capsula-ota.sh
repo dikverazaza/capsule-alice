@@ -205,6 +205,8 @@ allowed_dest() {
         /usr/bin/capsula-ota|\
         /usr/bin/capsula-alice-launcher.sh|\
         /usr/bin/wakewordd|\
+        /usr/lib/libc_ww.so|\
+        /usr/lib/alisa.tflite|\
         /usr/bin/ring_daemon|\
         /usr/bin/capsula-led|\
         /usr/bin/capsule_onboarding|\
