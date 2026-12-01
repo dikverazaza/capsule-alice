@@ -1432,7 +1432,8 @@ fn yandex_fm_alias_id(norm_query: &str) -> Option<&'static str> {
         "лайк фм" | "лайк fm" | "лайк" | "like fm" => Some("like_fm"),
         "бизнес фм" | "бизнес fm" | "бизнес" | "business fm" => Some("business_fm"),
         "ретро фм" | "ретро fm" | "ретро" | "retro fm" => Some("retro_fm"),
-        "хит фм" | "хит fm" | "hit fm" => Some("hit_fm"),
+        "хит фм" | "хит fm" | "hit fm" | "хит ф м" | "хит эф эм" | "хит эфэм"
+        | "хитфм" | "хитс фм" | "хит" | "хит ф" | "кит фм" | "фит фм" | "ит фм" => Some("hit_fm"),
         "радио рекорд" | "рекорд" | "record" => Some("record"),
         "радио максимум" | "максимум" | "maximum" => Some("maximum"),
         "радио маяк" | "маяк" | "mayak" => Some("mayak"),
@@ -1840,7 +1841,7 @@ async fn resolve_radio_browser_fallback(name: &str) -> Option<(String, String)> 
         }
         let title = item.get("name").and_then(Value::as_str).unwrap_or(name).to_string();
         let score = radio_name_score(name, &title);
-        if score < 30 {
+        if score < 60 {
             continue;
         }
         let bitrate = item.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
@@ -2077,7 +2078,13 @@ fn is_strong_fm_candidate(catalog: &YandexRadioCatalog, query: &str) -> bool {
     if yandex_fm_alias_id(&norm).is_some() {
         return true;
     }
-    if norm.ends_with(" фм") || norm.ends_with(" fm") || norm.contains("радио") {
+    if norm.ends_with(" фм")
+        || norm.ends_with(" fm")
+        || norm.ends_with(" ф м")
+        || norm.ends_with(" эф эм")
+        || norm.ends_with(" эфэм")
+        || norm.contains("радио")
+    {
         return find_best_fm_match(&catalog.fm, query).is_some_and(|(sc, _)| sc >= 80);
     }
     find_best_fm_match(&catalog.fm, query).is_some_and(|(sc, _)| sc >= 135)
@@ -2300,6 +2307,35 @@ impl UniproxySession {
         audio_chunks: &[Vec<u8>],
         pre_ws: Option<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>,
     ) -> Result<String> {
+        let used_pre_ws = pre_ws.is_some();
+        let (first_text, first_results, first_err) = match self.recognize_pcm_once(audio_chunks, pre_ws).await {
+            Ok((t, cnt)) => (t, cnt, None),
+            Err(e) => (String::new(), 0, Some(e)),
+        };
+        if !first_text.is_empty() {
+            return Ok(first_text);
+        }
+        // Retry once on a fresh WebSocket if the pre-warmed socket went stale during a long utterance
+        // or returned an empty recognition on valid speech audio (>= 25 chunks = 0.5s).
+        if used_pre_ws && (first_err.is_some() || first_results == 0 || audio_chunks.len() >= 25) {
+            if let Some(ref e) = first_err {
+                eprintln!("[ASR] Повтор на свежем соединении после ошибки pre-warm: {e}");
+            } else {
+                eprintln!("[ASR] Повтор на свежем соединении (пусто, директив: {first_results})...");
+            }
+            return self.recognize_pcm_once(audio_chunks, None).await.map(|(t, _)| t);
+        }
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        Ok(first_text)
+    }
+
+    async fn recognize_pcm_once(
+        &self,
+        audio_chunks: &[Vec<u8>],
+        pre_ws: Option<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>,
+    ) -> Result<(String, usize)> {
         let mut ws = match pre_ws {
             Some(w) => w,
             None => self.connect_and_sync().await?,
@@ -2345,7 +2381,7 @@ impl UniproxySession {
             ws.send(Message::Binary(packet.into())).await?;
         }
 
-        // Send brief 80ms trailing silence padding (buffer already ends with 1.0s tail)
+        // Send brief 80ms trailing silence padding (buffer already ends with 1.2s tail)
         let silence = vec![0u8; (SAMPLE_RATE_REC as usize) * 2 * 8 / 100];
         let mut packet = Vec::with_capacity(4 + silence.len());
         packet.extend_from_slice(&stream_id.to_be_bytes());
@@ -2370,10 +2406,10 @@ impl UniproxySession {
         // Wait for final result
         let mut final_text = String::new();
         let mut result_count = 0usize;
-        let deadline = Instant::now() + Duration::from_millis(2200);
+        let deadline = Instant::now() + Duration::from_millis(3500);
 
         while Instant::now() < deadline {
-            let wait_dur = if final_text.is_empty() { Duration::from_millis(800) } else { Duration::from_millis(200) };
+            let wait_dur = if final_text.is_empty() { Duration::from_millis(1400) } else { Duration::from_millis(250) };
             match tokio::time::timeout(wait_dur, ws.next()).await {
                 Ok(Some(Ok(Message::Text(txt)))) => {
                     if let Ok(v) = serde_json::from_str::<Value>(txt.as_str()) {
@@ -2398,17 +2434,12 @@ impl UniproxySession {
                                     }
                                 }
                             }
-                            // v25: НЕ обрываем ASR на слове «Алиса». Раньше этот
-                            // ранний break возвращал только wake word, и фраза
-                            // «Алиса, включи мою волну» превращалась в пустую
-                            // команду с приветствием вместо действия.
                             if v.pointer("/directive/payload/endOfUtt").and_then(|e| e.as_bool()) == Some(true) {
                                 if !final_text.is_empty() {
                                     break;
                                 }
                             }
                         }
-                        // Завершение потока распознавания сервером — выходим сразу!
                         if v.pointer("/streamcontrol/action").and_then(|a| a.as_i64()) == Some(0) {
                             break;
                         }
@@ -2432,7 +2463,7 @@ impl UniproxySession {
         if final_text.is_empty() {
             eprintln!("[ASR] Пустой результат (Result-директив получено: {result_count})");
         }
-        Ok(final_text)
+        Ok((final_text, result_count))
     }
 
     fn build_tts_generate_req(&self, text: &str, msg_id: &str) -> Value {
@@ -4057,18 +4088,17 @@ async fn main() -> Result<()> {
         }
     };
 
-    // 3. Unmute speex source and mute Marusia in PulseAudio
-    #[cfg(feature = "base")]
-    const SPEEX_SOURCE_VOL: &str = "75366"; // 115% (~+3.6 dB): crisp ASR without 150% noise saturation
-    #[cfg(not(feature = "base"))]
-    const SPEEX_SOURCE_VOL: &str = "98304";
+    // 3. Unmute speex source and mute Marusia in PulseAudio.
+    // single_plugin already runs Speex AGC at -3 dBFS (23100): keep PulseAudio at 100% (65536 = 0 dB)
+    // because 150% (98304, +10.57 dB cubic) clipped normal speech into square waves.
+    const SPEEX_SOURCE_VOL: &str = "65536";
     let mic_setup_script = format!(r#"
 SOCK=$(grep -oE '/tmp/pulse-[^/]*/native|/run/pulse/native|/var/run/pulse/native' /proc/net/unix | head -n 1)
 if [ -z "$SOCK" ] && [ -S /run/pulse/native ]; then SOCK=/run/pulse/native; fi
 if [ -n "$SOCK" ]; then
     pactl --server=unix:$SOCK set-source-volume speex {SPEEX_SOURCE_VOL} 2>/dev/null
     pactl --server=unix:$SOCK set-source-mute speex 0 2>/dev/null
-    pactl --server=unix:$SOCK list modules short 2>/dev/null | grep -q "sink_name=silence" || \
+    pactl --server=unix:$SOCK list sinks short 2>/dev/null | grep -q "silence" || \
         pactl --server=unix:$SOCK load-module module-null-sink sink_name=silence >/dev/null 2>&1
     pactl --server=unix:$SOCK set-default-source speex 2>/dev/null
     CURRENT=""
@@ -4204,7 +4234,7 @@ fi
             } else if rms < (noise_floor * 2.0).max(650.0) {
                 noise_floor = 0.98 * noise_floor + 0.02 * rms;
             }
-            noise_floor = noise_floor.clamp(120.0, 600.0);
+            noise_floor = noise_floor.clamp(80.0, 500.0);
         }
 
         // Feature 6: адаптивная громкость по шуму помещения (как smart_volume в Quasar).
@@ -4236,9 +4266,9 @@ fi
             }
         }
 
-        // Порог речи уверенно выше комнатного шума (~300-440 RMS) и наводок AGC speex.
-        let speech_threshold = (noise_floor * 1.45 + 90.0).max(480.0);
-        let silence_threshold = (noise_floor * 1.25 + 70.0).max(420.0);
+        // Порог речи уверенно выше комнатного шума при 100% speex (без клиппинга).
+        let speech_threshold = (noise_floor * 1.45 + 80.0).max(340.0);
+        let silence_threshold = (noise_floor * 1.25 + 60.0).max(300.0);
 
         if audio_pre_buffer.len() >= 60 {
             audio_pre_buffer.pop_front();
@@ -4596,30 +4626,30 @@ fi
             });
 
             let mut command_chunks: Vec<Vec<u8>> = Vec::with_capacity(750);
-            if pending_seed.len() > 60 {
-                let drop_n = pending_seed.len() - 60;
+            if pending_seed.len() > 45 {
+                let drop_n = pending_seed.len() - 45;
                 pending_seed.drain(..drop_n);
             }
             let initial_seed: Vec<Vec<u8>> = pending_seed.drain(..).collect();
 
             let media_active = MUSIC_PLAYING.load(Ordering::SeqCst) || RADIO_ACTIVE.load(Ordering::SeqCst);
             let allow_whisper = AUTO_WHISPER.load(Ordering::SeqCst) && !media_active;
-            // After duck_music() drops music to ~21%, do not keep pre-duck music floor (e.g. 600 -> 1010)
+            // After duck_music() drops music to ~21%, do not keep pre-duck music floor
             // pinned high, otherwise quiet word endings ("дела", "волну", "20") get chopped off.
             let rec_floor = if media_active {
-                (noise_floor * 0.55).max(180.0)
+                (noise_floor * 0.55).max(160.0)
             } else {
                 noise_floor
             };
             let cmd_speech_threshold = if media_active {
-                (rec_floor * 1.65 + 110.0).max(520.0)
+                (rec_floor * 1.65 + 90.0).max(440.0)
             } else {
-                (rec_floor * 1.45 + 90.0).max(480.0)
+                (rec_floor * 1.45 + 80.0).max(340.0)
             };
             let base_silence_threshold = if media_active {
-                (rec_floor * 1.35 + 80.0).max(440.0)
+                (rec_floor * 1.35 + 70.0).max(380.0)
             } else {
-                (rec_floor * 1.25 + 70.0).max(420.0)
+                (rec_floor * 1.25 + 60.0).max(300.0)
             };
 
             let trailing_speech_chunks = initial_seed
@@ -4643,8 +4673,8 @@ fi
             let mut user_started_speaking = trailing_speech_chunks >= 4;
             let mut heard_speech = false;
 
-            let mut pre_roll: VecDeque<Vec<u8>> = VecDeque::with_capacity(10);
-            for chunk in initial_seed.iter().rev().take(6).rev() {
+            let mut pre_roll: VecDeque<Vec<u8>> = VecDeque::with_capacity(20);
+            for chunk in initial_seed.iter().rev().take(12).rev() {
                 pre_roll.push_back(chunk.clone());
             }
 
@@ -4684,21 +4714,21 @@ fi
                             is_vad_active_frame_with_whisper(&cur_samples, noise_floor, cmd_speech_threshold, allow_whisper);
 
                         if !user_started_speaking {
-                            if pre_roll.len() >= 10 {
+                            if pre_roll.len() >= 20 {
                                 pre_roll.pop_front();
                             }
                             pre_roll.push_back(next_chunk.clone());
 
                             if is_active {
                                 speech_consecutive += 1;
-                                if speech_consecutive >= 4 { // 80 мс устойчивой речи — отсекает щелчки клавиш
+                                if speech_consecutive >= 3 { // 60 мс речи + 400 мс pre_roll сохраняют мягкие согласные старта («х», «ф», «в»)
                                     user_started_speaking = true;
                                     post_trigger_start_idx = command_chunks.len();
                                     command_chunks.extend(pre_roll.drain(..));
                                     listen_deadline = Instant::now() + Duration::from_secs(20);
                                     silence_chunks = 0;
-                                    active_burst_chunks = 4;
-                                    post_trigger_speech_chunks = 4;
+                                    active_burst_chunks = 3;
+                                    post_trigger_speech_chunks = 3;
                                     speech_rms_ema = cur_rms;
                                     speech_frames_total = 1;
                                     println!("[*] Начало команды зафиксировано (RMS={:.0}, th={:.0}, crest={:.1}). Слушаю до паузы в 1с...", cur_rms, cmd_speech_threshold, cur_crest);
@@ -4727,13 +4757,13 @@ fi
                                 // Понижаем порог тишины для шёпота, чтобы паузы внутри шёпота не резались,
                                 // но уверенная тишина в 1.2с всегда завершала фразу (и не резала концы слов).
                                 let voice_floor = if media_active {
-                                    380.0
+                                    340.0
                                 } else if speech_frames_total >= 5 {
-                                    (speech_rms_ema * 0.16).clamp(260.0, 440.0)
+                                    (speech_rms_ema * 0.16).clamp(200.0, 360.0)
                                 } else {
-                                    300.0
+                                    240.0
                                 };
-                                let adaptive_silence_th = base_silence_threshold.min((speech_rms_ema * 0.72).max(280.0)).max(voice_floor);
+                                let adaptive_silence_th = base_silence_threshold.min((speech_rms_ema * 0.72).max(240.0)).max(voice_floor);
                                 if cur_rms <= adaptive_silence_th || cur_crest >= 4.2 || is_impulsive_click(&cur_samples, cur_crest) {
                                     silence_chunks += 1;
                                 } else {
@@ -5014,16 +5044,30 @@ fn is_stop_command(text: &str) -> bool {
 
 fn clean_alice_prompt(raw: &str) -> String {
     let lower = raw.trim().to_lowercase().replace('ё', "е");
-    // Отбрасываем ВСЕ ведущие wake-слова, в том числе с опечатками ASR
-    // («алисса», «аллиса»), чтобы в команду не попадал мусор.
+    // Отбрасываем ведущее wake-слово (и 1-2 случайных фоновых предслова из pre-buffer до «Алисы»).
     let words: Vec<&str> = lower.split_whitespace().collect();
-    let start = words
+    let wake_pos = words
         .iter()
-        .position(|w| {
+        .take(3)
+        .rposition(|w| {
             let clean: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
-            !is_wake_like(&clean)
-        })
-        .unwrap_or(words.len());
+            is_wake_like(&clean)
+        });
+    let start = match wake_pos {
+        Some(idx) => {
+            let mut next = idx + 1;
+            while next < words.len() {
+                let clean: String = words[next].chars().filter(|c| c.is_alphanumeric()).collect();
+                if is_wake_like(&clean) {
+                    next += 1;
+                } else {
+                    break;
+                }
+            }
+            next
+        }
+        None => 0,
+    };
     words[start..]
         .join(" ")
         .trim_matches(|c: char| c == ',' || c == '.' || c == '?' || c == '!' || c == ' ')
@@ -5432,7 +5476,15 @@ async fn execute_command(
         || cmd.starts_with("какая ")
         || cmd.starts_with("что за ")
         || cmd.contains("сейчас играет");
-    let has_fm_word = cmd.contains(" фм") || cmd.ends_with("фм") || cmd.contains(" fm") || cmd.ends_with("fm");
+    let has_fm_word = cmd.contains(" фм")
+        || cmd.ends_with("фм")
+        || cmd.contains(" fm")
+        || cmd.ends_with("fm")
+        || cmd.contains(" ф м")
+        || cmd.ends_with("ф м")
+        || cmd.contains(" эф эм")
+        || cmd.contains(" эфэм")
+        || cmd.contains("хитфм");
     if !radio_question && (cmd.contains("радио") || has_fm_word || cmd.contains("мою волну") || cmd.contains("моя волна") || cmd.contains("волну")) {
         let stop = cmd.contains("выключ") || cmd.contains("останов") || cmd.contains("хватит") || cmd.contains("отключ");
         if stop {
@@ -6394,6 +6446,12 @@ mod tests {
                     frequency: Some("100.9".into()),
                     stream_url: None,
                 },
+                YandexFmStation {
+                    radio_id: "hit_fm".into(),
+                    title: "Хит FM".into(),
+                    frequency: Some("107.4".into()),
+                    stream_url: None,
+                },
             ],
             rotor: vec![
                 YandexRotorStation {
@@ -6417,8 +6475,17 @@ mod tests {
         assert_eq!(find_best_fm_match(&cat.fm, "лайк фм").map(|(_, s)| s.radio_id.as_str()), Some("like_fm"));
         assert_eq!(find_best_fm_match(&cat.fm, "106.8").map(|(_, s)| s.radio_id.as_str()), Some("like_fm"));
         assert_eq!(find_best_fm_match(&cat.fm, "энерджи").map(|(_, s)| s.radio_id.as_str()), Some("energy"));
+        assert_eq!(find_best_fm_match(&cat.fm, "хит фм").map(|(_, s)| s.radio_id.as_str()), Some("hit_fm"));
+        assert_eq!(find_best_fm_match(&cat.fm, "хит ф м").map(|(_, s)| s.radio_id.as_str()), Some("hit_fm"));
+        assert_eq!(find_best_fm_match(&cat.fm, "хит эф эм").map(|(_, s)| s.radio_id.as_str()), Some("hit_fm"));
+        assert_eq!(find_best_fm_match(&cat.fm, "хитфм").map(|(_, s)| s.radio_id.as_str()), Some("hit_fm"));
+        assert_eq!(find_best_fm_match(&cat.fm, "хит").map(|(_, s)| s.radio_id.as_str()), Some("hit_fm"));
         assert!(is_strong_fm_candidate(&cat, "европа плюс"));
+        assert!(is_strong_fm_candidate(&cat, "хит эф эм"));
         assert!(!is_strong_fm_candidate(&cat, "группа крови"));
+        assert_eq!(clean_alice_prompt("Алиса включи хит фм"), "включи хит фм");
+        assert_eq!(clean_alice_prompt("ой Алиса включи хит ф м"), "включи хит ф м");
+        assert_eq!(clean_alice_prompt("включи хит фм"), "включи хит фм");
     }
 
     #[test]

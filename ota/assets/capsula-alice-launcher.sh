@@ -75,14 +75,14 @@ if [ -e /dev/led_multi_ctrl ] || [ "$(cat /etc/capsula-model 2>/dev/null)" = "ba
         ''|*[!0-9]*) ;;
         *) [ "$_vol" -gt 45 ] && pactl set-sink-volume alsa_playback 26092 2>/dev/null ;;
     esac
-    _speex_vol="115%"
+    _speex_vol="100%"
 else
     _vol=$(pactl get-sink-volume master 2>/dev/null | grep -o '[0-9]*%' | head -n 1 | tr -d '%')
     case "$_vol" in
         ''|*[!0-9]*) ;;
         *) [ "$_vol" -gt 20 ] && pactl set-sink-volume master 20% 2>/dev/null ;;
     esac
-    _speex_vol="150%"
+    _speex_vol="100%"
 fi
 pactl set-source-mute speex 0 2>/dev/null
 pactl set-source-volume speex "$_speex_vol" 2>/dev/null

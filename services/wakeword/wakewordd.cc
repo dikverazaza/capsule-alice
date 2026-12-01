@@ -37,8 +37,8 @@
 // Пороги во время собственной музыки/радио (середина между 0.465 и 0.415).
 #define MUSIC_ACTIVATION_THRESHOLD 0.440f
 #define MUSIC_SUSTAINED_FLOOR 0.273f
-#define PREAMP_GAIN_MINI 4.5f        // 4.5x в wakewordd * 1.5x PulseAudio = 6.75x
-#define PREAMP_GAIN_BASE 4.8f        // 4.8x при 115% speex на Base (~225 RMS, без клиппинга)
+#define PREAMP_GAIN_MINI 6.8f        // 6.8x при 100% (1.0x) speex: без клиппинга в PulseAudio
+#define PREAMP_GAIN_BASE 7.0f        // 7.0x при 100% (1.0x) speex на Base: чистый сигнал без перегруза
 #define HISTORY_FRAMES 20            // 200 мс, 10 мс/шаг
 #define MIN_BATCH_STEPS 3            // 3 из 6 шагов в батче 60 мс
 #define MIN_SUSTAINED_FRAMES 6       // 6 кадров (60 мс) в окне 200 мс
