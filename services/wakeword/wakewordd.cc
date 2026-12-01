@@ -28,24 +28,25 @@
 #define TRIGGER_FILE "/tmp/wakeword.trigger"
 #define ALICE_BUSY_FILE "/tmp/alice_busy"
 #define MUSIC_PLAYING_FILE "/tmp/alice_music_playing"
-// Скалярный порог не разделяет «паук» 0.449 и тихий «Алиса» 0.375–0.431.
-// Решение по форме пика: длительность, число устойчивых кадров и масса огибающей.
-// Обычный режим: 0.405 — точный баланс между 0.400 и 0.410.
-#define ACTIVATION_THRESHOLD 0.405f
+// Простой и строгий wake word: только высокий пик posterior.
+// По логу 20261201.44 настоящие «Алиса» давали пики 0.446–0.551,
+// а случайная речь — 0.410–0.457. Поднимаем только скалярный порог,
+// форму пика и усиление не трогаем, чтобы не сделать колонку глухой.
+#define ACTIVATION_THRESHOLD 0.470f
 #define SUSTAINED_FLOOR 0.265f
 #define NOISE_FLOOR 0.140f
-// Пороги во время собственной музыки/радио (середина между 0.465 и 0.415).
-#define MUSIC_ACTIVATION_THRESHOLD 0.440f
+// Во время собственной музыки/радио порог ещё выше.
+#define MUSIC_ACTIVATION_THRESHOLD 0.500f
 #define MUSIC_SUSTAINED_FLOOR 0.273f
-#define PREAMP_GAIN_MINI 6.8f        // 6.8x при 100% (1.0x) speex: без клиппинга в PulseAudio
-#define PREAMP_GAIN_BASE 7.0f        // 7.0x при 100% (1.0x) speex на Base: чистый сигнал без перегруза
+#define PREAMP_GAIN_MINI 6.8f        // как в рабочей 20261201.44: настоящий wake имеет пик 0.45–0.55
+#define PREAMP_GAIN_BASE 7.0f
 #define HISTORY_FRAMES 20            // 200 мс, 10 мс/шаг
 #define MIN_BATCH_STEPS 3            // 3 из 6 шагов в батче 60 мс
 #define MIN_SUSTAINED_FRAMES 6       // 6 кадров (60 мс) в окне 200 мс
 #define MUSIC_MIN_SUSTAINED_FRAMES 6
 #define MIN_NET_MASS 1.35f           // Площадь огибающей над шумом
 #define MUSIC_MIN_NET_MASS 1.65f
-#define TRIGGER_COOLDOWN_SEC 2
+#define TRIGGER_COOLDOWN_SEC 3       // не давать одной фразе дёргать колонку несколько раз
 
 static float g_preamp_gain = PREAMP_GAIN_MINI;
 

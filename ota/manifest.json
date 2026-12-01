@@ -1,6 +1,6 @@
 {
-  "version": "20261201.44",
-  "tag": "v20261201.44",
+  "version": "20261201.45",
+  "tag": "v20261201.45",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -54,8 +54,8 @@
       "dest": "/usr/bin/wakewordd",
       "asset": "wakewordd",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main",
-      "sha256": "58508cf2e2ac798241ef479d7a4f57b8f32456b93a513f418bdeb60cdfba8f37",
-      "size": 392552,
+      "sha256": "c35f1d13d0bb8d8ff24585063e93f52b5a1adb8f8dab3e13d8e0ca096bdf6fde",
+      "size": 392536,
       "mode": "755"
     },
     {
