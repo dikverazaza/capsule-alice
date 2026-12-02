@@ -2305,41 +2305,22 @@ impl UniproxySession {
     async fn recognize_pcm_stream(
         &self,
         audio_chunks: &[Vec<u8>],
-        pre_ws: Option<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>,
     ) -> Result<String> {
-        let used_pre_ws = pre_ws.is_some();
-        let (first_text, first_results, first_err) = match self.recognize_pcm_once(audio_chunks, pre_ws).await {
-            Ok((t, cnt)) => (t, cnt, None),
-            Err(e) => (String::new(), 0, Some(e)),
-        };
-        if !first_text.is_empty() {
-            return Ok(first_text);
+        // Opening a socket before the speech is captured can produce empty Result
+        // directives even when the same PCM is recognized on a fresh connection.
+        let (text, results) = self.recognize_pcm_once(audio_chunks).await?;
+        if text.is_empty() && (results == 0 || audio_chunks.len() >= 25) {
+            eprintln!("[ASR] Повтор на свежем соединении (пусто, директив: {results})...");
+            return self.recognize_pcm_once(audio_chunks).await.map(|(text, _)| text);
         }
-        // Retry once on a fresh WebSocket if the pre-warmed socket went stale during a long utterance
-        // or returned an empty recognition on valid speech audio (>= 25 chunks = 0.5s).
-        if used_pre_ws && (first_err.is_some() || first_results == 0 || audio_chunks.len() >= 25) {
-            if let Some(ref e) = first_err {
-                eprintln!("[ASR] Повтор на свежем соединении после ошибки pre-warm: {e}");
-            } else {
-                eprintln!("[ASR] Повтор на свежем соединении (пусто, директив: {first_results})...");
-            }
-            return self.recognize_pcm_once(audio_chunks, None).await.map(|(t, _)| t);
-        }
-        if let Some(e) = first_err {
-            return Err(e);
-        }
-        Ok(first_text)
+        Ok(text)
     }
 
     async fn recognize_pcm_once(
         &self,
         audio_chunks: &[Vec<u8>],
-        pre_ws: Option<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>,
     ) -> Result<(String, usize)> {
-        let mut ws = match pre_ws {
-            Some(w) => w,
-            None => self.connect_and_sync().await?,
-        };
+        let mut ws = self.connect_and_sync().await?;
         let msg_id = uuid_v4();
         let stream_id = 1u32;
 
@@ -4613,13 +4594,7 @@ fi
             // Повторная команда сбрасывала бы анимацию на первый кадр.
             let t_record_start = Instant::now();
 
-            // Заранее устанавливаем ДВА WebSocket, пока пользователь произносит команду:
-            // один для ASR, второй для Vins. Раньше Vins-канал открывался только после
-            // ASR, и cold-connect съедал ~20 с — ответ приходил через 21 с после активации.
-            let up_asr = uniproxy.clone();
-            let warm_ws_task = tokio::spawn(async move {
-                up_asr.connect_and_sync().await
-            });
+            // Готовим канал ответа Vins параллельно с записью и распознаванием.
             let up_vins = uniproxy.clone();
             let warm_vins_ws_task = tokio::spawn(async move {
                 up_vins.connect_and_sync().await
@@ -4801,6 +4776,7 @@ fi
             }
 
             if !heard_speech {
+                warm_vins_ws_task.abort();
                 println!("[*] Окно ожидания команды истекло (тишина 5 с) — возврат в режим ожидания.");
                 reset_to_waiting(&mut state);
                 is_followup_turn = false;
@@ -4810,18 +4786,7 @@ fi
             }
 
             set_ring("think");
-            println!("[*] Распознавание команды через Yandex Cloud ASR (с предварительно прогретым каналом)...");
-
-            let pre_ws = match warm_ws_task.await {
-                Ok(Ok(w)) => Some(w),
-                _ => None,
-            };
-            // Второй канал греется параллельно с ASR, чтобы Vins не делал
-            // холодный TLS-handshake после распознавания.
-            let vins_ws = match warm_vins_ws_task.await {
-                Ok(Ok(w)) => Some(w),
-                _ => None,
-            };
+            println!("[*] Распознавание команды через Yandex Cloud ASR...");
 
             let analysis_slice = if post_trigger_start_idx < command_chunks.len()
                 && command_chunks.len() - post_trigger_start_idx >= 12
@@ -4846,7 +4811,7 @@ fi
             }
 
             let t_asr = Instant::now();
-            match uniproxy.recognize_pcm_stream(&command_chunks, pre_ws).await {
+            match uniproxy.recognize_pcm_stream(&command_chunks).await {
                 Ok(raw_text) => {
                     println!("[Latency] ASR: {} ms", t_asr.elapsed().as_millis());
                     println!("[ASR Raw]: «{}»", raw_text);
@@ -4874,7 +4839,7 @@ fi
                                         "Привет",
                                         "Слушаю вас",
                                         &uniproxy,
-                                        vins_ws,
+                                        warm_vins_ws_task.await.ok().and_then(Result::ok),
                                         &mut speech_end_time,
                                         &mut state,
                                     )
@@ -4897,6 +4862,7 @@ fi
                     set_allow_followup(false);
                     TASK_WHISPER
                         .scope(std::cell::Cell::new(turn_whisper), async {
+                            let vins_ws = warm_vins_ws_task.await.ok().and_then(Result::ok);
                             execute_command(&cmd, &uniproxy, vins_ws, was_followup, &mut speech_end_time, &mut state).await;
                         })
                         .await;

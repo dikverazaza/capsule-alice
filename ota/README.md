@@ -84,6 +84,10 @@ After that, updates are delivered by the release manifest itself, including upda
 
 ## Publishing a release
 
+For GitFlic, generate the manifests with `python3 ota/publish_release.py --manifest-only` after updating the release metadata and binaries. Fast-forward both `main` and the default branch `master` to the release commit. GitFlic's public raw URLs can serve the default branch even when the URL contains `branch=main`. Check the manifest version at the public raw URL after pushing.
+
+### GitHub mirror
+
 Releases are automatic. `.github/workflows/ota-release.yml` runs on every push to `main` unless the commit message contains `[skip ota]`. It:
 
 1. installs Rust `aarch64-unknown-linux-musl` and Zig 0.17.0,

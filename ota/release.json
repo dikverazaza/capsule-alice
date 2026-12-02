@@ -1,11 +1,11 @@
 {
-  "tag": "v20261201.47",
-  "version": "20261201.47",
-  "name": "Capsule Alice OTA 20261201.47 (Mini)",
+  "tag": "v20261202.48",
+  "version": "20261202.48",
+  "name": "Capsule Alice OTA 20261202.48 (Mini)",
   "manifest_txt": "manifest.txt",
   "manifest_json": "manifest.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "OTA 20261201.46: replace custom wake spotter with microWakeWord \"алиса\" model and strict 60ms window.",
+  "body": "Open the Yandex ASR connection after recording the command. Keep the Vins connection prepared in parallel.",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
