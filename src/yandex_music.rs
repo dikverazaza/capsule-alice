@@ -774,6 +774,28 @@ pub async fn player_mark_track_started(ticket: u64) -> Result<Value> {
     queue_track_started(ticket).await
 }
 
+pub async fn player_refresh_track_url(ticket: u64) -> Result<String> {
+    let track_id = queue_engine().lock().await.current.as_ref()
+        .filter(|current| current.ticket == ticket)
+        .map(|current| current.queued.track.id.clone())
+        .ok_or_else(|| anyhow!("Трек уже сменился; ticket устарел"))?;
+    let audio = YandexApi::new()?.resolve_audio(&track_id).await?;
+    let queue = queue_engine().lock().await;
+    if !queue.current.as_ref().is_some_and(|current| current.ticket == ticket) {
+        bail!("Трек уже сменился; ticket устарел");
+    }
+    // Keep the original gain, metadata, queue position and Rotor event.
+    Ok(audio.get("url").and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("Яндекс не вернул MP3 URL"))?.to_owned())
+}
+
+pub async fn player_abandon_interrupted_track(ticket: u64) {
+    let mut queue = queue_engine().lock().await;
+    if queue.current.as_ref().is_some_and(|current| current.ticket == ticket) {
+        queue.release_payload();
+    }
+}
+
 pub async fn player_queue_advance(ticket: u64, outcome: &str, seconds: f64) -> Result<Value> {
     let api = YandexApi::new()?;
     queue_advance(&api, ticket, outcome, seconds).await

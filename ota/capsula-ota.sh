@@ -228,36 +228,44 @@ download_once() {
     _out="$2"
     _timeout_s="${OTA_DOWNLOAD_TIMEOUT:-45}"
     rm -f "$_out.new" 2>/dev/null
+    if wget_with_deadline "$_timeout_s" "$_out.new" "$_url" && [ -s "$_out.new" ]; then
+        mv -f "$_out.new" "$_out"
+        return $?
+    fi
+    rm -f "$_out.new" 2>/dev/null
+    return 1
+}
+
+wget_with_deadline() {
+    _wget_seconds="$1"
+    _wget_path="$2"
+    _wget_url="$3"
+    _wget_bin=$(command -v wget) || return 1
+    _timeout_bin=$(command -v timeout 2>/dev/null || true)
+    if [ -z "$_timeout_bin" ] && [ -x /usr/lib/capsula-root/bin/timeout ]; then
+        _timeout_bin=/usr/lib/capsula-root/bin/timeout
+    fi
     # Do not pass -T: BusyBox wget on some firmware segfaults with it.
-    wget -q -O "$_out.new" "$_url" 2>>"$LOG_FILE" &
+    if [ -n "$_timeout_bin" ]; then
+        "$_timeout_bin" -k 1 "$_wget_seconds" "$_wget_bin" -q -O "$_wget_path" "$_wget_url" 2>>"$LOG_FILE"
+        return $?
+    fi
+    # Stock images without timeout still need a deadline. Use one wakeup per second.
+    "$_wget_bin" -q -O "$_wget_path" "$_wget_url" 2>>"$LOG_FILE" &
     _wpid=$!
-    _elapsed_ms=0
-    _limit_ms=$((_timeout_s * 1000))
-    _has_usleep=0
-    command -v usleep >/dev/null 2>&1 && _has_usleep=1
+    _elapsed_s=0
     while kill -0 "$_wpid" 2>/dev/null; do
-        if [ "$_elapsed_ms" -ge "$_limit_ms" ]; then
+        if [ "$_elapsed_s" -ge "$_wget_seconds" ]; then
             kill "$_wpid" 2>/dev/null
             sleep 1
             kill -9 "$_wpid" 2>/dev/null
             wait "$_wpid" 2>/dev/null
-            rm -f "$_out.new" 2>/dev/null
             return 1
         fi
-        if [ "$_has_usleep" = "1" ]; then
-            usleep 200000
-            _elapsed_ms=$((_elapsed_ms + 200))
-        else
-            sleep 1
-            _elapsed_ms=$((_elapsed_ms + 1000))
-        fi
+        sleep 1
+        _elapsed_s=$((_elapsed_s + 1))
     done
-    if wait "$_wpid" 2>/dev/null && [ -s "$_out.new" ]; then
-        mv -f "$_out.new" "$_out"
-        return 0
-    fi
-    rm -f "$_out.new" 2>/dev/null
-    return 1
+    wait "$_wpid" 2>/dev/null
 }
 
 download_to() {

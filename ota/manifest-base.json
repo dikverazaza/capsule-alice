@@ -1,13 +1,13 @@
 {
-  "version": "20261201.47",
-  "tag": "v20261201.47",
+  "version": "20261204.49",
+  "tag": "v20261204.49",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
       "asset": "capsula-ota.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main",
-      "sha256": "e1651aa0bb555a42d4c84d731163337eee66581aebf2e3496004404e41505a9c",
-      "size": 32472,
+      "sha256": "2cc4f504acbb0b33565b93c38924d5f5b6d83a620df74e00b105eb65696bd9ce",
+      "size": 32830,
       "mode": "755"
     },
     {
@@ -94,16 +94,16 @@
       "dest": "/usr/bin/capsula-audio",
       "asset": "capsula-audio",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-audio&branch=main",
-      "sha256": "768546205c6e871a7e7340de0c31fcdc443a609bdc7ee1b6dc67120ed0de636a",
-      "size": 2414256,
+      "sha256": "03229d844cd57cb522a424ed1eaa6f3c52e46b3ce002502c49236bbbb09deaaa",
+      "size": 2414896,
       "mode": "755"
     },
     {
       "dest": "/usr/bin/capsula-yandex",
       "asset": "capsula-yandex",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-yandex&branch=main",
-      "sha256": "958c48219c085a44e3de6b2f5183cb2a73e579ef69ce99099ea624db3e2d13f1",
-      "size": 2997120,
+      "sha256": "04d87fd1fa20657b35a5ab63c26b5f848a472960c8a24003b11c8140eede4e73",
+      "size": 2999880,
       "mode": "755"
     },
     {

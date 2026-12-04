@@ -735,7 +735,7 @@ fn start_hls_streamer(playlist_url: String, initial_final_url: String, initial_b
     Ok((ChannelMediaSource::new(rx, Vec::new()), hint))
 }
 
-fn open_stream(url: &str) -> Result<(Box<dyn MediaSource>, &'static str)> {
+fn open_stream(url: &str, track: bool) -> Result<(Box<dyn MediaSource>, &'static str)> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         bail!("audio URL must use HTTP or HTTPS");
     }
@@ -743,9 +743,9 @@ fn open_stream(url: &str) -> Result<(Box<dyn MediaSource>, &'static str)> {
     let client = Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(12))
-        // A music track is a long-lived response. Disable reqwest's total
-        // request timeout so playback is not cut off after the default period.
-        .timeout(None::<Duration>)
+        // The blocking client applies this to each read, including the response headers.
+        // Keep the existing unbounded behavior for radio and HLS callers.
+        .timeout(track.then_some(Duration::from_secs(20)))
         .redirect(reqwest::redirect::Policy::limited(8))
         .build()
         .context("failed to create HTTP client")?;
@@ -820,8 +820,20 @@ fn open_stream(url: &str) -> Result<(Box<dyn MediaSource>, &'static str)> {
     Ok((Box::new(HttpMediaSource::new(prefix, response)), hint))
 }
 
-fn decode_url(url: &str, gain_db: f32, fade_in_ms: u64) -> Result<u64> {
-    let (source, ext_hint) = open_stream(url)?;
+fn write_track_pcm(
+    writer: &mut impl Write,
+    frames: &[[f32; 2]],
+    skip_frames: &mut u64,
+) -> io::Result<u64> {
+    let skipped = (*skip_frames).min(frames.len() as u64);
+    *skip_frames -= skipped;
+    let remaining = &frames[skipped as usize..];
+    write_pcm(writer, remaining)?;
+    Ok(remaining.len() as u64)
+}
+
+fn decode_url(url: &str, gain_db: f32, fade_in_ms: u64, track: bool, mut skip_frames: u64) -> Result<u64> {
+    let (source, ext_hint) = open_stream(url, track)?;
     let media_stream = MediaSourceStream::new(source, Default::default());
 
     let mut hint = Hint::new();
@@ -939,8 +951,8 @@ fn decode_url(url: &str, gain_db: f32, fade_in_ms: u64) -> Result<u64> {
         let output = active_resampler.push(&stereo);
         if !output.is_empty() {
             let processed = processor.process(&output);
-            write_pcm(&mut stdout, &processed).context("failed to write PCM to paplay")?;
-            decoded_frames += output.len() as u64;
+            decoded_frames += write_track_pcm(&mut stdout, &processed, &mut skip_frames)
+                .context("failed to write PCM to paplay")?;
         }
     }
 
@@ -948,14 +960,14 @@ fn decode_url(url: &str, gain_db: f32, fade_in_ms: u64) -> Result<u64> {
         let tail = resampler.finish();
         if !tail.is_empty() {
             let processed_tail = processor.process(&tail);
-            write_pcm(&mut stdout, &processed_tail).context("failed to flush final PCM frames")?;
-            decoded_frames += tail.len() as u64;
+            decoded_frames += write_track_pcm(&mut stdout, &processed_tail, &mut skip_frames)
+                .context("failed to flush final PCM frames")?;
         }
     }
     stdout.flush().context("failed to flush PCM output")?;
 
     if decoded_frames == 0 {
-        bail!("MP3 stream ended without producing audio samples");
+        bail!("audio stream ended without delivering PCM at the requested position");
     }
     Ok(decoded_frames)
 }
@@ -963,6 +975,8 @@ fn decode_url(url: &str, gain_db: f32, fade_in_ms: u64) -> Result<u64> {
 fn run() -> Result<()> {
     let mut gain_db: f32 = 0.0;
     let mut fade_in_ms: u64 = 800;
+    let mut track = false;
+    let mut skip_frames: u64 = 0;
     let mut target_url: Option<String> = None;
 
     let mut args = std::env::args().skip(1);
@@ -971,7 +985,7 @@ fn run() -> Result<()> {
             println!("capsula-audio {} (Symphonia MP3 -> PCM)", env!("CARGO_PKG_VERSION"));
             return Ok(());
         } else if arg == "--help" || arg == "-h" {
-            eprintln!("Usage: capsula-audio [--gain <dB>] [--fade-in <ms>] <Yandex-MP3-URL>\nWrites 44100 Hz stereo s16le PCM to stdout.");
+            eprintln!("Usage: capsula-audio [--track] [--gain <dB>] [--fade-in <ms>] [--skip-frames <frames>] <audio-url>\nWrites 44100 Hz stereo s16le PCM to stdout.");
             return Ok(());
         } else if arg == "--gain" {
             let val = args.next().ok_or_else(|| anyhow!("missing value for --gain"))?;
@@ -979,6 +993,11 @@ fn run() -> Result<()> {
         } else if arg == "--fade-in" {
             let val = args.next().ok_or_else(|| anyhow!("missing value for --fade-in"))?;
             fade_in_ms = val.parse::<u64>().context("invalid integer for --fade-in")?;
+        } else if arg == "--track" {
+            track = true;
+        } else if arg == "--skip-frames" {
+            let val = args.next().ok_or_else(|| anyhow!("missing value for --skip-frames"))?;
+            skip_frames = val.parse::<u64>().context("invalid integer for --skip-frames")?;
         } else if arg.starts_with("--") {
             bail!("unknown option: {arg}");
         } else if target_url.is_none() {
@@ -990,7 +1009,7 @@ fn run() -> Result<()> {
 
     let url = target_url.ok_or_else(|| anyhow!("missing audio URL"))?;
     eprintln!("[capsula-audio] Rust MP3 decoder started; PCM=44100Hz/stereo/s16le gain={gain_db:+.2}dB fade_in={fade_in_ms}ms");
-    let frames = decode_url(&url, gain_db, fade_in_ms)?;
+    let frames = decode_url(&url, gain_db, fade_in_ms, track, skip_frames)?;
     eprintln!("[capsula-audio] stream completed; decoded_frames={frames}");
     Ok(())
 }
@@ -1050,6 +1069,16 @@ mod tests {
     fn pcm_is_signed_16_bit_little_endian_stereo() {
         let mut bytes = Vec::new();
         write_pcm(&mut bytes, &[[1.0, -1.0]]).unwrap();
+        assert_eq!(bytes, vec![0xff, 0x7f, 0x00, 0x80]);
+    }
+
+    #[test]
+    fn resume_skips_the_exact_number_of_output_frames_across_buffers() {
+        let mut bytes = Vec::new();
+        let mut skip = 3;
+        assert_eq!(super::write_track_pcm(&mut bytes, &[[0.0, 0.0]; 2], &mut skip).unwrap(), 0);
+        assert_eq!(skip, 1);
+        assert_eq!(super::write_track_pcm(&mut bytes, &[[0.0, 0.0], [1.0, -1.0]], &mut skip).unwrap(), 1);
         assert_eq!(bytes, vec![0xff, 0x7f, 0x00, 0x80]);
     }
 

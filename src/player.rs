@@ -21,10 +21,10 @@ use std::{
     io,
     os::unix::{
         fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-        process::ExitStatusExt,
     },
     path::Path,
     process::{ExitStatus, Stdio},
+    sync::{Arc, atomic::{AtomicU64, Ordering}},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -44,6 +44,8 @@ const AUDIO_DECODER_CANDIDATES: [&str; 3] = [
 const MAX_VOICE_FRAME: usize = 4096;
 const MAX_PULSE_RESPONSE: usize = 8192;
 const MAX_STDERR_BYTES: u64 = 8192;
+const TRACK_PCM_RATE: u64 = 44_100;
+const TRACK_PCM_FRAME_BYTES: u64 = 4;
 const PLAYBACK_HEARTBEAT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -238,7 +240,14 @@ impl PlayerMode {
 struct PlaybackResult {
     outcome: String,
     elapsed_seconds: f64,
+    pcm_frames: u64,
     shutting_down: bool,
+}
+
+fn track_ended_early(duration_ms: u64, pcm_frames: u64) -> bool {
+    let pcm_ms = pcm_frames.saturating_mul(1000) / TRACK_PCM_RATE;
+    let tolerance_ms = (duration_ms / 20).clamp(250, 5000);
+    pcm_frames == 0 || (duration_ms > 0 && pcm_ms.saturating_add(tolerance_ms) < duration_ms)
 }
 
 struct VoiceCapture {
@@ -511,21 +520,48 @@ async fn run_queue_mode(
                 return "idle".into();
             }
         };
-        let playback = match play_track(
-            decoder_path,
-            &current_pulse_server,
-            &track,
-            &audio_url,
-            bitrate,
-            ticket,
-            current_mode,
-            commands,
-            shutdown,
-        ).await {
-            Ok(result) => result,
-            Err(error) => {
-                tracing::error!("[audio] Ошибка воспроизведения: {}", safe_error(&error.to_string()));
-                PlaybackResult { outcome: "error".into(), elapsed_seconds: 0.0, shutting_down: false }
+        let mut resume_frames = 0;
+        let mut retry_url = audio_url;
+        let playback = loop {
+            let result = match play_track(
+                decoder_path,
+                &current_pulse_server,
+                &track,
+                &retry_url,
+                bitrate,
+                ticket,
+                current_mode,
+                resume_frames,
+                commands,
+                shutdown,
+            ).await {
+                Ok(result) => result,
+                Err(error) => {
+                    tracing::error!("[audio] Ошибка воспроизведения: {}", safe_error(&error.to_string()));
+                    PlaybackResult {
+                        outcome: if resume_frames == 0 { "error" } else { "interrupted" }.into(),
+                        elapsed_seconds: resume_frames as f64 / TRACK_PCM_RATE as f64,
+                        pcm_frames: resume_frames,
+                        shutting_down: false,
+                    }
+                }
+            };
+            if result.outcome != "interrupted" {
+                break result;
+            }
+            if resume_frames != 0 {
+                tracing::warn!("[audio] Повторное подключение прервалось; текущая очередь остановлена");
+                yandex_music::player_abandon_interrupted_track(ticket).await;
+                return "idle".into();
+            }
+            resume_frames = result.pcm_frames;
+            tracing::warn!("[audio] Поток прервался на {:.1} с; продолжаю текущий трек", result.elapsed_seconds);
+            match yandex_music::player_refresh_track_url(ticket).await {
+                Ok(url) => retry_url = url,
+                Err(error) => tracing::warn!(
+                    "[audio] Не удалось обновить ссылку текущего трека: {}",
+                    safe_error(&error.to_string())
+                ),
             }
         };
 
@@ -556,6 +592,7 @@ async fn play_track(
     bitrate: u64,
     ticket: u64,
     mode: &str,
+    resume_frames: u64,
     commands: &mut mpsc::Receiver<PlayerCommand>,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<PlaybackResult> {
@@ -570,14 +607,19 @@ async fn play_track(
     let duration_ms = track.get("duration_ms").and_then(Value::as_u64).unwrap_or(0);
     let cover_uri = track.get("cover_uri").and_then(Value::as_str).unwrap_or("").to_owned();
     let track_id = track.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-    write_player_state("playing", mode, &title, &artist, &bitrate_text, duration_ms, 0, &cover_uri, &track_id);
+    let resume_seconds = resume_frames / TRACK_PCM_RATE;
+    write_player_state("playing", mode, &title, &artist, &bitrate_text, duration_ms, resume_seconds, &cover_uri, &track_id);
     let _ = led_arbiter::set_music_active(true);
     tracing::info!("[audio] Воспроизведение: {} — {} ({} kbit/s)", artist, title, bitrate);
 
     let mut decoder_command = Command::new(decoder_path);
+    decoder_command.arg("--track");
     if let Some(gain) = track.get("normalization_gain").and_then(Value::as_f64).map(|g| g as f32) {
         decoder_command.args(["--gain", &format!("{:.2}", gain)]);
         tracing::info!("[audio] Нормализация громкости трека: {:+.2} dB (ReplayGain/R128)", gain);
+    }
+    if resume_frames > 0 {
+        decoder_command.args(["--skip-frames", &resume_frames.to_string()]);
     }
     decoder_command
         .arg(audio_url)
@@ -617,13 +659,19 @@ async fn play_track(
     let player_stdin = player.stdin.take().ok_or_else(|| anyhow!("stdin paplay недоступен"))?;
     let player_stderr = player.stderr.take().ok_or_else(|| anyhow!("stderr paplay недоступен"))?;
 
+    let forwarded = Arc::new(AtomicU64::new(0));
+    let progress = Arc::clone(&forwarded);
     let mut copy_task = tokio::spawn(async move {
         let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, decoder_stdout);
-        let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, player_stdin);
-        let copied = tokio::io::copy_buf(&mut reader, &mut writer).await;
-        let _ = tokio::io::AsyncWriteExt::flush(&mut writer).await;
-        drop(writer);
-        copied
+        let mut writer = player_stdin;
+        loop {
+            let data = reader.fill_buf().await?;
+            if data.is_empty() { return Ok::<(), io::Error>(()); }
+            let count = writer.write(data).await?;
+            if count == 0 { return Err(io::Error::from(io::ErrorKind::WriteZero)); }
+            progress.fetch_add(count as u64, Ordering::Relaxed);
+            reader.consume(count);
+        }
     });
     let mut decoder_stderr_task = tokio::spawn(read_stderr(decoder_stderr));
     let mut player_stderr_task = tokio::spawn(read_stderr(player_stderr));
@@ -698,7 +746,7 @@ async fn play_track(
                                 if let Err(error) = pulse_request(json!({"op":"set_yandex_muted","muted":true})).await {
                                     tracing::warn!("[player] Не удалось немедленно заглушить sink-input Яндекс-плеера: {}", safe_error(&error.to_string()));
                                 }
-                                let elapsed = started_at.elapsed().saturating_sub(paused_total).as_secs();
+                                let elapsed = resume_seconds + started_at.elapsed().saturating_sub(paused_total).as_secs();
                                 write_player_state("paused", mode, &title, &artist, &bitrate_text, duration_ms, elapsed, &cover_uri, &track_id);
                                 let _ = led_arbiter::set_music_active(false);
                                 tracing::info!("[player] Пауза: SIGSTOP + адресный mute sink-input Яндекс-плеера");
@@ -717,7 +765,7 @@ async fn play_track(
                         match signal_pair(decoder_pid, player_pid, libc::SIGCONT) {
                             Ok(()) => {
                                 paused_total += paused_at.take().map(|at| at.elapsed()).unwrap_or_default();
-                                let elapsed = started_at.elapsed().saturating_sub(paused_total).as_secs();
+                                let elapsed = resume_seconds + started_at.elapsed().saturating_sub(paused_total).as_secs();
                                 write_player_state("playing", mode, &title, &artist, &bitrate_text, duration_ms, elapsed, &cover_uri, &track_id);
                                 let _ = led_arbiter::set_music_active(true);
                                 // Размут с повтором: sink-input мог находиться в
@@ -852,7 +900,7 @@ async fn play_track(
                     }
                 }
                 let current_pause = paused_at.map(|at| at.elapsed()).unwrap_or_default();
-                let elapsed = started_at.elapsed().saturating_sub(paused_total + current_pause).as_secs();
+                let elapsed = resume_seconds + started_at.elapsed().saturating_sub(paused_total + current_pause).as_secs();
                 write_player_state(
                     if paused_at.is_some() { "paused" } else { "playing" },
                     mode,
@@ -891,7 +939,8 @@ async fn play_track(
     if paused_at.is_some() {
         paused_total += paused_at.take().map(|at| at.elapsed()).unwrap_or_default();
     }
-    let elapsed = started_at.elapsed().saturating_sub(paused_total).as_secs_f64();
+    let elapsed = resume_frames as f64 / TRACK_PCM_RATE as f64
+        + started_at.elapsed().saturating_sub(paused_total).as_secs_f64();
     let (copy_join, decoder_stderr_join, player_stderr_join) = tokio::join!(
         timeout(Duration::from_secs(2), &mut copy_task),
         timeout(Duration::from_secs(2), &mut decoder_stderr_task),
@@ -907,12 +956,13 @@ async fn play_track(
     if timeout(Duration::from_millis(250), &mut decoder_wait).await.is_err() { decoder_wait.abort(); }
     if timeout(Duration::from_millis(250), &mut player_wait).await.is_err() { player_wait.abort(); }
 
-    let outcome = if let Some(outcome) = transition {
+    let pcm_frames = resume_frames + forwarded.load(Ordering::Relaxed) / TRACK_PCM_FRAME_BYTES;
+    let mut outcome = if let Some(outcome) = transition {
         outcome
     } else {
-        let decoder_ok = decoder_status.as_ref().map(|status| status.success() || status.signal() == Some(libc::SIGPIPE)).unwrap_or(false);
+        let decoder_ok = decoder_status.as_ref().is_some_and(ExitStatus::success);
         let player_ok = player_status.as_ref().map(ExitStatus::success).unwrap_or(false);
-        if decoder_ok && player_ok && copy_result.is_ok() {
+        if decoder_ok && player_ok && copy_result.is_ok() && !track_ended_early(duration_ms, pcm_frames) {
             "finished".to_owned()
         } else {
             if !copy_result.is_ok() {
@@ -928,7 +978,15 @@ async fn play_track(
         }
     };
 
-    Ok(PlaybackResult { outcome, elapsed_seconds: elapsed.max(0.0), shutting_down })
+    if outcome == "error" && pcm_frames != 0 && !shutting_down {
+        outcome = "interrupted".to_owned();
+    }
+    let elapsed_seconds = if matches!(outcome.as_str(), "finished" | "interrupted") {
+        pcm_frames as f64 / TRACK_PCM_RATE as f64
+    } else {
+        elapsed.max(0.0)
+    };
+    Ok(PlaybackResult { outcome, elapsed_seconds, pcm_frames, shutting_down })
 }
 
 async fn read_stderr<R>(reader: R) -> Vec<u8>
@@ -1603,7 +1661,15 @@ fn safe_error(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{PlayerCommand, PlayerMode};
+    use super::{track_ended_early, PlayerCommand, PlayerMode, TRACK_PCM_RATE};
+
+    #[test]
+    fn a_successful_exit_halfway_through_a_track_is_not_finished() {
+        assert!(track_ended_early(180_000, 90 * TRACK_PCM_RATE));
+        assert!(!track_ended_early(180_000, 179 * TRACK_PCM_RATE));
+        assert!(track_ended_early(0, 0));
+        assert!(!track_ended_early(0, 2 * TRACK_PCM_RATE));
+    }
 
     #[test]
     fn ui_commands_map_only_to_supported_actions() {
