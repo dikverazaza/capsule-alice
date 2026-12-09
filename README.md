@@ -6,7 +6,7 @@
 
 ## Основные возможности
 
-- **Wakeword `microWakeWord` (`wakewordd`)**: компактная модель `alisa.tflite` + `libc_ww.so`, работающая в реальном времени по PulseAudio (`speex`, 16 кГц).
+- **Wakeword `microWakeWord` (`wakewordd`)**: компактная модель `alisa.tflite` + `libc_ww.so`, работающая в реальном времени через стоковый ALSA-источник `pcm.uroc` (в PulseAudio — `speex`, 16 кГц моно).
 - **Голосовой ассистент (`capsula-alice`)**:
   - Потоковое распознавание речи (ASR) и синтез (TTS) через Yandex Uniproxy с предпрогретым WebSocket-соединением.
   - Диалог через Yandex Vins + автоматический fallback на поиск в Википедии при отказах/заглушках фактоидных ответов.
@@ -25,7 +25,7 @@
 
 ---
 
-## Быстрая установка на колонку (Bootstrap через ADB)
+## Быстрая установка на колонку (через ADB)
 
 Подключитесь к колонке по ADB (замените `<IP_КОЛОНКИ>` на локальный IP устройства):
 
@@ -33,27 +33,20 @@
 adb connect <IP_КОЛОНКИ>:5555
 ```
 
-### Для VK Капсула Мини
+Модель колонки (**Mini** или **Base**) определяется автоматически. Выполните установку:
 
 ```sh
 adb -s <IP_КОЛОНКИ>:5555 shell '
-wget -O /tmp/capsula-ota.sh "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main" &&
-chmod 755 /tmp/capsula-ota.sh &&
-/tmp/capsula-ota.sh bootstrap \
-  "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/manifest.txt&branch=main"
+wget -O /usr/bin/capsula-ota "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main" &&
+wget -O /etc/capsula-ota.conf "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.conf&branch=main" &&
+chmod 755 /usr/bin/capsula-ota &&
+chmod 644 /etc/capsula-ota.conf &&
+/usr/bin/capsula-ota force
 '
 ```
 
-### Для VK Капсула Base
-
-```sh
-adb -s <IP_КОЛОНКИ>:5555 shell '
-wget -O /tmp/capsula-ota.sh "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main" &&
-chmod 755 /tmp/capsula-ota.sh &&
-/tmp/capsula-ota.sh bootstrap \
-  "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/manifest-base.txt&branch=main"
-'
-```
+Если модель не определилась автоматически, для **VK Капсула Base** можно указать её явно:
+`CAPSULA_MODEL=base /usr/bin/capsula-ota force`.
 
 После установки перезагрузите колонку (`adb -s <IP_КОЛОНКИ>:5555 shell reboot`).
 
@@ -108,9 +101,10 @@ chmod 755 /tmp/capsula-ota.sh &&
 ## Управление OTA-обновлениями на колонке
 
 ```sh
-capsula-ota status   # текущая версия и статус клиента
-capsula-ota check    # проверить наличие обновления
-capsula-ota update   # скачать и применить обновление
+capsula-ota status    # текущая версия и статус клиента
+capsula-ota check     # проверить и установить обновление
+capsula-ota force     # принудительно переустановить файлы текущей версии
+capsula-ota rollback  # откат к предыдущему снимку
 ```
 
 Настройки источников хранятся в `/etc/capsula-ota.conf` (по умолчанию: GitFlic → резервные зеркала). Лог клиента: `/tmp/capsula-ota.log`.
