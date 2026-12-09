@@ -80,7 +80,7 @@ pub fn resolve_endpoint(url: &str, provider: &str) -> String {
         "deepseek" => "https://api.deepseek.com/chat/completions".to_string(),
         "groq" => "https://api.groq.com/openai/v1/chat/completions".to_string(),
         "openrouter" => "https://openrouter.ai/api/v1/chat/completions".to_string(),
-        "ollama" => "http://192.168.1.218:11434/v1/chat/completions".to_string(),
+        "ollama" => "http://127.0.0.1:11434/v1/chat/completions".to_string(),
         _ => "https://api.openai.com/v1/chat/completions".to_string(),
     }
 }

@@ -36,9 +36,9 @@ mod tests {
     use super::*;
     #[test]
     fn builds_102_byte_magic_packet() {
-        let packet = magic_packet("34:5A:60:55:B3:10").unwrap();
+        let packet = magic_packet("AA:BB:CC:DD:EE:FF").unwrap();
         assert_eq!(packet.len(), 102);
         assert_eq!(&packet[..6], &[255; 6]);
-        assert_eq!(&packet[6..12], &[0x34, 0x5a, 0x60, 0x55, 0xb3, 0x10]);
+        assert_eq!(&packet[6..12], &[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
     }
 }

@@ -1353,8 +1353,8 @@ mod tests {
         use capsula_lib::config::PcApp;
         let mut cfg = capsula_lib::config::AppConfig::default();
         cfg.apps.extend([
-            PcApp { id: "tanks".into(), label: "Prime Tanki".into(), path: r"C:\Users\coco\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe".into() },
-            PcApp { id: "antigravity".into(), label: "Antigravity".into(), path: r"C:\Users\coco\AppData\Local\Programs\antigravity\Antigravity.exe".into() },
+            PcApp { id: "tanks".into(), label: "Prime Tanki".into(), path: r"C:\Users\User\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe".into() },
+            PcApp { id: "antigravity".into(), label: "Antigravity".into(), path: r"C:\Users\User\AppData\Local\Programs\antigravity\Antigravity.exe".into() },
             PcApp { id: "codex".into(), label: "Codex".into(), path: r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App".into() },
             PcApp { id: "fortnite".into(), label: "Fortnite".into(), path: "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true".into() },
             PcApp { id: "epic".into(), label: "Epic Games".into(), path: r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe".into() },
@@ -1507,11 +1507,11 @@ mod tests {
         );
 
         let exe_req = crate::commands::pc::build_launch_request_body(
-            r"C:\Users\coco\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe",
+            r"C:\Users\User\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe",
         );
         assert_eq!(exe_req["path"], "powershell.exe");
         let exe_cmd = exe_req["args"][4].as_str().unwrap();
-        assert!(exe_cmd.contains("-WorkingDirectory 'C:\\Users\\coco\\AppData\\Local\\Programs\\PrimeTanki'"));
+        assert!(exe_cmd.contains("-WorkingDirectory 'C:\\Users\\User\\AppData\\Local\\Programs\\PrimeTanki'"));
         assert!(exe_cmd.contains("-WindowStyle Normal"));
 
         let shell_req = crate::commands::pc::build_launch_request_body(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App");

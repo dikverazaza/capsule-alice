@@ -68,8 +68,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             device_name: "Мой компьютер".into(),
-            // Imported from the supplied WOL configuration.
-            mac: "345A6055B310".into(),
+            mac: String::new(),
             broadcast: "255.255.255.255".into(),
             port: 9,
             voice_phrases: vec![
@@ -85,7 +84,7 @@ impl Default for AppConfig {
                 "включи пк".into(),
                 "разбуди пк".into(),
             ],
-            deskctl_url: "http://192.168.1.218:9990".into(),
+            deskctl_url: String::new(),
             deskctl_api_key: String::new(),
             yandex_fifo: DEFAULT_YANDEX_FIFO.into(),
             voice_log_path: DEFAULT_VOICE_LOG.into(),
