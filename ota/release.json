@@ -1,11 +1,11 @@
 {
-  "tag": "v20261209.51",
-  "version": "20261209.51",
-  "name": "Capsule Alice OTA 20261209.51 (Mini)",
+  "tag": "v20261209.52",
+  "version": "20261209.52",
+  "name": "Capsule Alice OTA 20261209.52 (Mini)",
   "manifest_txt": "manifest.txt",
   "manifest_json": "manifest.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "Deskctl Bridge + Wake-on-LAN PC voice control, app launch/kill via Start-Process, short app commands, modular capsula-alice, and Vins+Wikipedia knowledge fallback.",
+  "body": "Deskctl Bridge + WOL PC control (power & apps), PC setup UI in capsule-bt-setup.apk via capsula-bt SPP, and OTA 20261209.52.",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",

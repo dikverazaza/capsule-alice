@@ -1,6 +1,6 @@
 {
-  "version": "20261209.51",
-  "tag": "v20261209.51",
+  "version": "20261209.52",
+  "tag": "v20261209.52",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -46,8 +46,8 @@
       "dest": "/usr/bin/capsula-alice",
       "asset": "base-capsula-alice",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-alice&branch=main",
-      "sha256": "8360574c5a7130f565e2b99e99b39a9e35d36bffa87eb6a16f025b3afb84304d",
-      "size": 2477536,
+      "sha256": "08d93b6ca652dc29b4ea0fe0825b77afbdea75cc78da2ec00f6bae3bc9de8d49",
+      "size": 2465704,
       "mode": "755"
     },
     {
@@ -118,8 +118,8 @@
       "dest": "/usr/bin/capsula-bt",
       "asset": "capsula-bt",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-bt&branch=main",
-      "sha256": "432bcbb7999b63d755facf82e51e84912f3241fbffeda0c5cf0aeb5466e76732",
-      "size": 2698880,
+      "sha256": "b0e6e9d0b0b9bdc5a51d571236d97b51281f0b814f6c2438eec5bb3e7fcc3b6f",
+      "size": 2758656,
       "mode": "755"
     },
     {

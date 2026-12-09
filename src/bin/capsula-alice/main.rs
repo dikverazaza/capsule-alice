@@ -1390,57 +1390,23 @@ mod tests {
             Some(PcCommand::Power(PcPowerAction::Hibernate))
         );
 
-        // Громкость и звук на ПК
-        assert_eq!(
-            parse_pc_command("сделай погромче на компьютере", &cfg),
-            Some(PcCommand::VolumeUp)
-        );
-        assert_eq!(
-            parse_pc_command("сделай тише на пк", &cfg),
-            Some(PcCommand::VolumeDown)
-        );
-        assert_eq!(
-            parse_pc_command("громкость на компе 40", &cfg),
-            Some(PcCommand::VolumeSet(40))
-        );
-        assert_eq!(
-            parse_pc_command("громкость на компьютере пятьдесят", &cfg),
-            Some(PcCommand::VolumeSet(50))
-        );
-        assert_eq!(
-            parse_pc_command("выключи звук на пк", &cfg),
-            Some(PcCommand::Mute)
-        );
-        assert_eq!(
-            parse_pc_command("включи звук на компьютере", &cfg),
-            Some(PcCommand::Unmute)
-        );
-
-        // Медиа и статус на ПК
-        assert_eq!(
-            parse_pc_command("пауза на компьютере", &cfg),
-            Some(PcCommand::MediaPause)
-        );
-        assert_eq!(
-            parse_pc_command("следующий трек на пк", &cfg),
-            Some(PcCommand::MediaNext)
-        );
-        assert_eq!(
-            parse_pc_command("предыдущий трек на компе", &cfg),
-            Some(PcCommand::MediaPrev)
-        );
-        assert_eq!(
-            parse_pc_command("что играет на пк", &cfg),
-            Some(PcCommand::MediaStatus)
-        );
-        assert_eq!(
-            parse_pc_command("статус компьютера", &cfg),
-            Some(PcCommand::SystemStatus)
-        );
-        assert_eq!(
-            parse_pc_command("загрузка пк", &cfg),
-            Some(PcCommand::SystemStatus)
-        );
+        // Убранные команды громкости/медиа/статуса ПК не должны перехватываться
+        for ignored_pc_cmd in [
+            "сделай погромче на компьютере",
+            "сделай тише на пк",
+            "громкость на компе 40",
+            "громкость на компьютере пятьдесят",
+            "выключи звук на пк",
+            "включи звук на компьютере",
+            "пауза на компьютере",
+            "следующий трек на пк",
+            "предыдущий трек на компе",
+            "что играет на пк",
+            "статус компьютера",
+            "загрузка пк",
+        ] {
+            assert_eq!(parse_pc_command(ignored_pc_cmd, &cfg), None);
+        }
 
         // Приложения
         assert!(matches!(

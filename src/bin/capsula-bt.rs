@@ -1119,6 +1119,13 @@ async fn execute_spp_command(cmd: &str, shared: &SharedState) -> Vec<String> {
         for p in CREDENTIAL_PATHS {
             let _ = fs::remove_file(p);
         }
+        for p in [
+            "/data/capsula-hub/credentials.json",
+            "/data/yandex_credentials.json",
+            "/tmp/yandex_credentials.json",
+        ] {
+            let _ = fs::remove_file(p);
+        }
         let _ = fs::remove_file(PLAYER_STATE_PATH);
         let _ = fs::remove_file("/tmp/capsule-bt-yandex.state");
         let _ = fs::remove_file("/tmp/capsule-bt-yandex.user");
@@ -1139,6 +1146,58 @@ async fn execute_spp_command(cmd: &str, shared: &SharedState) -> Vec<String> {
 
     if cmd == "REBOOT" {
         return vec!["REBOOT_OK".to_string()];
+    }
+
+    if cmd == "PC_GET" {
+        let cfg = capsula_lib::config::AppConfig::load_or_create(Path::new(capsula_lib::config::CONFIG_PATH))
+            .unwrap_or_default();
+        let payload = serde_json::json!({
+            "mac": cfg.mac,
+            "broadcast": cfg.broadcast,
+            "port": cfg.port,
+            "deskctl_url": cfg.deskctl_url,
+            "deskctl_api_key": cfg.deskctl_api_key,
+            "apps": cfg.apps,
+        });
+        return vec![format!("PC_CONFIG|{}", b64_enc(&payload.to_string()))];
+    }
+
+    if let Some(b64) = cmd.strip_prefix("PC_SET|") {
+        let Some(raw) = b64_dec(b64) else {
+            return vec!["PC_ERR|Некорректный base64".to_string()];
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return vec!["PC_ERR|Некорректный JSON".to_string()];
+        };
+        let cfg_path = Path::new(capsula_lib::config::CONFIG_PATH);
+        let mut cfg = capsula_lib::config::AppConfig::load_or_create(cfg_path).unwrap_or_default();
+        if let Some(s) = val.get("mac").and_then(|v| v.as_str()) {
+            cfg.mac = s.to_string();
+        }
+        if let Some(s) = val.get("broadcast").and_then(|v| v.as_str()) {
+            cfg.broadcast = s.to_string();
+        }
+        if let Some(p) = val.get("port").and_then(|v| v.as_u64()) {
+            cfg.port = p as u16;
+        }
+        if let Some(s) = val.get("deskctl_url").and_then(|v| v.as_str()) {
+            cfg.deskctl_url = s.to_string();
+        }
+        if let Some(s) = val.get("deskctl_api_key").and_then(|v| v.as_str()) {
+            cfg.deskctl_api_key = s.to_string();
+        }
+        if let Some(apps_val) = val.get("apps") {
+            if let Ok(apps) = serde_json::from_value::<Vec<capsula_lib::config::PcApp>>(apps_val.clone()) {
+                cfg.apps = apps;
+            }
+        }
+        if let Err(e) = cfg.validate() {
+            return vec![format!("PC_ERR|{e}")];
+        }
+        return match capsula_lib::config::save(cfg_path, &cfg) {
+            Ok(()) => vec!["PC_SAVED|ok".to_string()],
+            Err(e) => vec![format!("PC_ERR|{e}")],
+        };
     }
 
     // --- Extended App Control Protocol ---
