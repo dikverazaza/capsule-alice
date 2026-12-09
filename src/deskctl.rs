@@ -11,9 +11,11 @@ pub async fn request(
     body: Option<Value>,
 ) -> Result<Value> {
     if config.deskctl_url.is_empty() { return Err(anyhow!("Не указан адрес Deskctl в настройках")); }
-    if config.deskctl_api_key.is_empty() { return Err(anyhow!("Не задан API-ключ Deskctl в настройках")); }
     let url = format!("{}{}", config.deskctl_url.trim_end_matches('/'), path);
-    let mut request = client.request(method, url).bearer_auth(&config.deskctl_api_key);
+    let mut request = client.request(method, url);
+    if !config.deskctl_api_key.is_empty() {
+        request = request.bearer_auth(&config.deskctl_api_key);
+    }
     if let Some(json) = body { request = request.json(&json); }
 
     let response = request.send().await

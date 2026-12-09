@@ -1346,4 +1346,213 @@ mod tests {
             Some("физическое явление"),
         ));
     }
+
+    #[test]
+    fn pc_command_parsing_and_speaker_isolation() {
+        use crate::commands::pc::{extract_process_name, parse_pc_command, PcCommand, PcPowerAction};
+        use capsula_lib::config::PcApp;
+        let mut cfg = capsula_lib::config::AppConfig::default();
+        cfg.apps.extend([
+            PcApp { id: "tanks".into(), label: "Prime Tanki".into(), path: r"C:\Users\coco\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe".into() },
+            PcApp { id: "antigravity".into(), label: "Antigravity".into(), path: r"C:\Users\coco\AppData\Local\Programs\antigravity\Antigravity.exe".into() },
+            PcApp { id: "codex".into(), label: "Codex".into(), path: r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App".into() },
+            PcApp { id: "fortnite".into(), label: "Fortnite".into(), path: "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true".into() },
+            PcApp { id: "epic".into(), label: "Epic Games".into(), path: r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe".into() },
+        ]);
+        if let Some(r) = cfg.apps.iter_mut().find(|a| a.id == "roblox") {
+            r.path = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Roblox\Roblox Player.lnk".into();
+        }
+
+        // WOL
+        assert_eq!(parse_pc_command("включи компьютер", &cfg), Some(PcCommand::Wake));
+        assert_eq!(parse_pc_command("разбуди пк", &cfg), Some(PcCommand::Wake));
+        assert_eq!(parse_pc_command("запусти комп", &cfg), Some(PcCommand::Wake));
+
+        // Питание
+        assert_eq!(
+            parse_pc_command("выключи компьютер", &cfg),
+            Some(PcCommand::Power(PcPowerAction::Shutdown))
+        );
+        assert_eq!(
+            parse_pc_command("перезагрузи пк", &cfg),
+            Some(PcCommand::Power(PcPowerAction::Restart))
+        );
+        assert_eq!(
+            parse_pc_command("усыпи комп", &cfg),
+            Some(PcCommand::Power(PcPowerAction::Sleep))
+        );
+        assert_eq!(
+            parse_pc_command("переведи компьютер в спящий режим", &cfg),
+            Some(PcCommand::Power(PcPowerAction::Sleep))
+        );
+        assert_eq!(
+            parse_pc_command("отправь пк в гибернацию", &cfg),
+            Some(PcCommand::Power(PcPowerAction::Hibernate))
+        );
+
+        // Громкость и звук на ПК
+        assert_eq!(
+            parse_pc_command("сделай погромче на компьютере", &cfg),
+            Some(PcCommand::VolumeUp)
+        );
+        assert_eq!(
+            parse_pc_command("сделай тише на пк", &cfg),
+            Some(PcCommand::VolumeDown)
+        );
+        assert_eq!(
+            parse_pc_command("громкость на компе 40", &cfg),
+            Some(PcCommand::VolumeSet(40))
+        );
+        assert_eq!(
+            parse_pc_command("громкость на компьютере пятьдесят", &cfg),
+            Some(PcCommand::VolumeSet(50))
+        );
+        assert_eq!(
+            parse_pc_command("выключи звук на пк", &cfg),
+            Some(PcCommand::Mute)
+        );
+        assert_eq!(
+            parse_pc_command("включи звук на компьютере", &cfg),
+            Some(PcCommand::Unmute)
+        );
+
+        // Медиа и статус на ПК
+        assert_eq!(
+            parse_pc_command("пауза на компьютере", &cfg),
+            Some(PcCommand::MediaPause)
+        );
+        assert_eq!(
+            parse_pc_command("следующий трек на пк", &cfg),
+            Some(PcCommand::MediaNext)
+        );
+        assert_eq!(
+            parse_pc_command("предыдущий трек на компе", &cfg),
+            Some(PcCommand::MediaPrev)
+        );
+        assert_eq!(
+            parse_pc_command("что играет на пк", &cfg),
+            Some(PcCommand::MediaStatus)
+        );
+        assert_eq!(
+            parse_pc_command("статус компьютера", &cfg),
+            Some(PcCommand::SystemStatus)
+        );
+        assert_eq!(
+            parse_pc_command("загрузка пк", &cfg),
+            Some(PcCommand::SystemStatus)
+        );
+
+        // Приложения
+        assert!(matches!(
+            parse_pc_command("запусти стим", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Steam"
+        ));
+        assert!(matches!(
+            parse_pc_command("включи браузер", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Brave"
+        ));
+        assert!(matches!(
+            parse_pc_command("включи стим", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Steam"
+        ));
+        assert!(matches!(
+            parse_pc_command("выключи браузер", &cfg),
+            Some(PcCommand::KillApp { ref label, ref process_name }) if label == "Brave" && process_name == "brave.exe"
+        ));
+
+        // Все новые приложения и extract_process_name
+        for (phrase, expected_id) in [
+            ("запусти танки", "Prime Tanki"),
+            ("включи майнкрафт", "Minecraft Launcher"),
+            ("открой роблокс", "Roblox"),
+            ("запусти антигравити", "Antigravity"),
+            ("открой кодекс", "Codex"),
+            ("включи фортнайт", "Fortnite"),
+            ("открой эпик геймс", "Epic Games"),
+            ("включи телеграм", "Telegram"),
+            ("открой квилл", "Telegram"),
+            ("запусти воркбади", "WorkBuddy"),
+            ("включи дискорд феникс", "Discord"),
+            ("открой телемост", "Яндекс Телемост"),
+        ] {
+            assert!(
+                matches!(parse_pc_command(phrase, &cfg), Some(PcCommand::LaunchApp { ref label, .. }) if label == expected_id),
+                "Ожидался запуск {expected_id} для «{phrase}»"
+            );
+        }
+
+        // Короткие команды после обрезки глагола
+        assert!(matches!(
+            parse_pc_command("танки", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Prime Tanki"
+        ));
+        assert!(matches!(
+            parse_pc_command("браузер", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Brave"
+        ));
+        assert_eq!(parse_pc_command("расскажи про танки", &cfg), None);
+        assert_eq!(parse_pc_command("что такое майнкрафт", &cfg), None);
+
+        assert_eq!(
+            extract_process_name(cfg.apps.iter().find(|a| a.id == "roblox").unwrap()),
+            "RobloxPlayerBeta.exe"
+        );
+        assert_eq!(
+            extract_process_name(cfg.apps.iter().find(|a| a.id == "codex").unwrap()),
+            "Codex.exe"
+        );
+        assert_eq!(
+            extract_process_name(cfg.apps.iter().find(|a| a.id == "fortnite").unwrap()),
+            "FortniteClient-Win64-Shipping.exe"
+        );
+
+        let exe_req = crate::commands::pc::build_launch_request_body(
+            r"C:\Users\coco\AppData\Local\Programs\PrimeTanki\PrimeTankiLauncher.exe",
+        );
+        assert_eq!(exe_req["path"], "powershell.exe");
+        let exe_cmd = exe_req["args"][4].as_str().unwrap();
+        assert!(exe_cmd.contains("-WorkingDirectory 'C:\\Users\\coco\\AppData\\Local\\Programs\\PrimeTanki'"));
+        assert!(exe_cmd.contains("-WindowStyle Normal"));
+
+        let shell_req = crate::commands::pc::build_launch_request_body(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App");
+        assert!(shell_req["args"][4].as_str().unwrap().contains("-FilePath 'explorer.exe'"));
+
+        let uri_req = crate::commands::pc::build_launch_request_body("com.epicgames.launcher://apps/fn?action=launch");
+        let uri_cmd = uri_req["args"][4].as_str().unwrap();
+        assert!(uri_cmd.contains("Start-Process -FilePath 'com.epicgames.launcher://apps/fn?action=launch'"));
+        assert!(!uri_cmd.contains("-WindowStyle"));
+
+        let lnk_req = crate::commands::pc::build_launch_request_body(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Roblox\Roblox Player.lnk");
+        assert!(lnk_req["args"][4].as_str().unwrap().contains("-WindowStyle Normal"));
+        assert!(matches!(
+            parse_pc_command("открой блокнот", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Блокнот"
+        ));
+        assert!(matches!(
+            parse_pc_command("открой брейв на компе", &cfg),
+            Some(PcCommand::LaunchApp { ref label, .. }) if label == "Brave"
+        ));
+        assert!(matches!(
+            parse_pc_command("закрой стим", &cfg),
+            Some(PcCommand::KillApp { ref label, ref process_name }) if label == "Steam" && process_name == "steam.exe"
+        ));
+
+        // Изоляция команд колонки (НЕ должны перехватываться!)
+        for speaker_cmd in [
+            "сделай погромче",
+            "громкость 50",
+            "пауза",
+            "дальше",
+            "включи музыку",
+            "включи хит фм",
+            "выключи свет",
+            "стоп",
+        ] {
+            assert_eq!(
+                parse_pc_command(speaker_cmd, &cfg),
+                None,
+                "Команда колонки «{speaker_cmd}» не должна перехватываться как команда ПК"
+            );
+        }
+    }
 }

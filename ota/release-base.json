@@ -1,11 +1,11 @@
 {
-  "tag": "v20261209.50",
-  "version": "20261209.50",
-  "name": "Capsule Alice OTA 20261209.50 (Base 2019)",
+  "tag": "v20261209.51",
+  "version": "20261209.51",
+  "name": "Capsule Alice OTA 20261209.51 (Base 2019)",
   "manifest_txt": "manifest-base.txt",
   "manifest_json": "manifest-base.json",
   "asset_url_base": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/{path}&branch=main",
-  "body": "Modular capsula-alice refactor, pre-warmed Uniproxy WS, non-blocking ring/alarm controls, music resume fix, and Vins+Wikipedia knowledge fallback.",
+  "body": "Deskctl Bridge + Wake-on-LAN PC voice control, app launch/kill via Start-Process, short app commands, modular capsula-alice, and Vins+Wikipedia knowledge fallback.",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",

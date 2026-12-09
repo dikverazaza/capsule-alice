@@ -1,3 +1,4 @@
+pub(crate) mod pc;
 pub(crate) mod timers;
 pub(crate) mod wake_filter;
 
@@ -224,6 +225,13 @@ pub(crate) async fn execute_command(
                 return;
             }
         }
+    }
+
+    // 0.25 PC control (Wake-on-LAN & Deskctl Bridge)
+    if let Some(reply) = pc::handle_pc_command(cmd).await {
+        println!("[PC] Ответ: «{reply}»");
+        speak_text_with_ws(&reply, uniproxy, warm_ws.take(), speech_end_time, state).await;
+        return;
     }
 
     // 0.3 Bluetooth Speaker Controls

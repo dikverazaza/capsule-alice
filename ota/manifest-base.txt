@@ -1,11 +1,11 @@
 V|1
-VERSION|20261209.50
+VERSION|20261209.51
 FILE|/usr/bin/capsula-ota|capsula-ota.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.sh&branch=main|2cc4f504acbb0b33565b93c38924d5f5b6d83a620df74e00b105eb65696bd9ce|32830|755
 FILE|/etc/init.d/S98capsula-ota|S98capsula-ota|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S98capsula-ota&branch=main|25b17776a06d6da0e704baff35f465beb373bd57a7a081c5f8c818ba541ba0e2|1213|755
 FILE|/etc/capsula-ota.conf|capsula-ota.conf|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-ota.conf&branch=main|c11627b35d64a090a4d58d7aade07b9cd485ff4ce5a83b8b6d5315b347c076bb|2027|644
 FILE|/etc/init.d/S50avahi-daemon|S50avahi-daemon|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/S50avahi-daemon&branch=main|c0c60545f7bb158ff3c82c06a1e80b983f6b684027f89d1e353562df9134fa55|1537|755
 FILE|/etc/init.d/S97voice-agent.sh|base-S97voice-agent.sh|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/S97voice-agent.sh&branch=main|121e0a0a693aced7edd84e3e6226e327de62314f7f9b1b8ce8c159361fc86159|89|755
-FILE|/usr/bin/capsula-alice|base-capsula-alice|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-alice&branch=main|26e7debce4f574198ecff0e7a25ac54052d0117a8ce529fe870e032d6923b0ac|2402344|755
+FILE|/usr/bin/capsula-alice|base-capsula-alice|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-alice&branch=main|8360574c5a7130f565e2b99e99b39a9e35d36bffa87eb6a16f025b3afb84304d|2477536|755
 FILE|/usr/bin/ring_daemon|base-ring_daemon|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/ring_daemon&branch=main|cbcecdbc5194940fe1ebd0498e9136ba83749dfe297459a4de1d127e1943bc88|91656|755
 FILE|/usr/bin/capsula-led|capsula-led|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/base/capsula-led&branch=main|5caed8a93487576729a90ccce486c9911a832a5801f6c9d8a260e9f1b46e8391|88216|755
 FILE|/usr/bin/wakewordd|wakewordd|https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main|67ef11a893f43570d77c7648e61e29bda84de3e8ac7497d90464a588cffb01d8|185448|755
