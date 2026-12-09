@@ -1,6 +1,6 @@
 {
-  "version": "20261209.52",
-  "tag": "v20261209.52",
+  "version": "20261209.53",
+  "tag": "v20261209.53",
   "files": [
     {
       "dest": "/usr/bin/capsula-ota",
@@ -70,8 +70,8 @@
       "dest": "/usr/bin/wakewordd",
       "asset": "wakewordd",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/wakewordd&branch=main",
-      "sha256": "67ef11a893f43570d77c7648e61e29bda84de3e8ac7497d90464a588cffb01d8",
-      "size": 185448,
+      "sha256": "cc757b89a37479615304dc53ada53b084fe610c1e959fda209d110c4463e9268",
+      "size": 2314720,
       "mode": "755"
     },
     {
@@ -110,8 +110,8 @@
       "dest": "/usr/bin/capsula-alice-launcher.sh",
       "asset": "capsula-alice-launcher.sh",
       "url": "https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=ota/assets/capsula-alice-launcher.sh&branch=main",
-      "sha256": "8211a79286d1f97cca71e9f4fece0dd02b2fc41474d5f58560758e58b5c60b19",
-      "size": 5638,
+      "sha256": "60bcf9067b75cb1c78ca4fe3261cb9874b60c9ea78f5cedc2ea5386dbec3db2c",
+      "size": 5647,
       "mode": "755"
     },
     {

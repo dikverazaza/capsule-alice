@@ -21,14 +21,18 @@
 
 #define SAMPLE_RATE 16000
 #define FRAME_SHIFT 160  // 10 ms at 16 kHz
-#define PROB_WINDOW 6    // 60 ms, stricter than the 50 ms default
-#define PROB_THRESHOLD 0.70f
-#define STRONG_PROB 0.65f
+#define PROB_WINDOW 5    // 50 ms standard microWakeWord window
+#define PROB_THRESHOLD 0.58f
+#define STRONG_PROB 0.55f
 #define MIN_STRONG_FRAMES 3
+#define MUSIC_PROB_THRESHOLD 0.42f
+#define MUSIC_STRONG_PROB 0.40f
+#define MUSIC_MIN_STRONG_FRAMES 2
 #define TRIGGER_COOLDOWN_SEC 3
 #define RING_FIFO "/tmp/ring.fifo"
 #define TRIGGER_FILE "/tmp/wakeword.trigger"
 #define ALICE_BUSY_FILE "/tmp/alice_busy"
+#define MUSIC_PLAYING_FILE "/tmp/alice_music_playing"
 #define WW_LIB "/usr/lib/libc_ww.so"
 #define WW_MODEL "/usr/lib/alisa.tflite"
 #define WW_ARENA 32000
@@ -184,18 +188,22 @@ int main(int argc, char **argv) {
                 }
 
                 if (probs.size() == PROB_WINDOW) {
+                    bool music_playing = (access(MUSIC_PLAYING_FILE, F_OK) == 0);
+                    float thr = music_playing ? MUSIC_PROB_THRESHOLD : PROB_THRESHOLD;
+                    float strong_thr = music_playing ? MUSIC_STRONG_PROB : STRONG_PROB;
+                    int min_strong = music_playing ? MUSIC_MIN_STRONG_FRAMES : MIN_STRONG_FRAMES;
                     float sum = 0.0f;
                     int strong = 0;
                     for (float x : probs) {
                         sum += x;
-                        if (x >= STRONG_PROB) strong++;
+                        if (x >= strong_thr) strong++;
                     }
                     float avg = sum / (float)PROB_WINDOW;
-                    if (avg >= PROB_THRESHOLD && strong >= MIN_STRONG_FRAMES &&
+                    if (avg >= thr && strong >= min_strong &&
                         now - last_trigger >= TRIGGER_COOLDOWN_SEC) {
                         last_trigger = now;
-                        printf("\n[wakewordd] >>> АЛИСА ОБНАРУЖЕНА! avg=%.3f strong=%d/%d <<<\n",
-                               avg, strong, PROB_WINDOW);
+                        printf("\n[wakewordd] >>> АЛИСА ОБНАРУЖЕНА! avg=%.3f strong=%d/%d music=%d <<<\n",
+                               avg, strong, PROB_WINDOW, music_playing ? 1 : 0);
                         fflush(stdout);
                         trigger_wake();
                         ww_reset();

@@ -122,11 +122,11 @@ sleep 1
 
 # Start Wakeword spotter daemon (neural model)
 killall -9 wakewordd parec 2>/dev/null
-if [ -s /data/model.tflite ]; then
-    nohup /usr/bin/wakewordd /data/model.tflite >/tmp/wakewordd.log 2>&1 </dev/null &
+if [ -s /usr/lib/alisa.tflite ] || [ -s /data/model.tflite ]; then
+    nohup /usr/bin/wakewordd >/tmp/wakewordd.log 2>&1 </dev/null &
     sleep 1
 else
-    echo "ERROR: /data/model.tflite missing or empty! Wakeword daemon not started." >> /tmp/wakewordd.log
+    echo "ERROR: wakeword model missing or empty! Wakeword daemon not started." >> /tmp/wakewordd.log
 fi
 
 # Start Capsula Alice assistant (Uniproxy + Clock + Auto-brightness)
