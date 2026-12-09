@@ -52,6 +52,15 @@ chmod 644 /etc/capsula-ota.conf &&
 
 ---
 
+## Android-приложение для подключения и настройки (`capsule-bt-setup.apk`)
+
+Для удобного первоначального подключения колонки к Wi-Fi и привязки аккаунта Яндекс со смартфона (через Bluetooth / BLE) доступно Android-приложение **`capsule-bt-setup.apk`**:
+
+- **Скачать с GitFlic**: [`app/capsule-bt-setup.apk`](https://gitflic.ru/project/sawapap/capsule-alice/blob/raw?file=app/capsule-bt-setup.apk&branch=main)
+- **Скачать с GitHub Releases**: [`v20261209.51`](https://github.com/dikverazaza/capsule-alice/releases/tag/v20261209.51)
+
+---
+
 ## Настройка аккаунта Яндекс и управления ПК
 
 ### 1. Авторизация Яндекс
