@@ -27,7 +27,7 @@ path = "src/bin/capsula-audio.rs"
 
 [[bin]]
 name = "capsula-alice"
-path = "src/bin/capsula-alice.rs"
+path = "src/bin/capsula-alice/main.rs"
 
 [[bin]]
 name = "capsula-bt"

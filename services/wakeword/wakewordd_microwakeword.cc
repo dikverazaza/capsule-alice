@@ -22,9 +22,9 @@
 #define SAMPLE_RATE 16000
 #define FRAME_SHIFT 160  // 10 ms at 16 kHz
 #define PROB_WINDOW 6    // 60 ms, stricter than the 50 ms default
-#define PROB_THRESHOLD 0.85f
-#define STRONG_PROB 0.80f
-#define MIN_STRONG_FRAMES 4
+#define PROB_THRESHOLD 0.70f
+#define STRONG_PROB 0.65f
+#define MIN_STRONG_FRAMES 3
 #define TRIGGER_COOLDOWN_SEC 3
 #define RING_FIFO "/tmp/ring.fifo"
 #define TRIGGER_FILE "/tmp/wakeword.trigger"
